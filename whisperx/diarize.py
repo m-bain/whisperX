@@ -11,6 +11,7 @@ from typing import Optional, Union, List, Tuple
 import torch
 
 from whisperx.audio import load_audio, SAMPLE_RATE
+from whisperx.device_utils import resolve_device
 from whisperx.schema import TranscriptionResult, AlignedTranscriptionResult, ProgressCallback
 from whisperx.log_utils import get_logger
 
@@ -108,7 +109,8 @@ class DiarizationPipeline:
                 f"on this installation ({_PYANNOTE_IMPORT_ERROR!r})."
             ) from _PYANNOTE_IMPORT_ERROR
         if isinstance(device, str):
-            device = torch.device(device)
+            device = torch.device(resolve_device(device))
+        logger.info(f"Diarization device: {device}")
         model_config = model_name or "pyannote/speaker-diarization-community-1"
         logger.info(f"Loading diarization model: {model_config}")
         self.model = Pipeline.from_pretrained(model_config, token=token, cache_dir=cache_dir).to(device)
