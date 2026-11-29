@@ -343,24 +343,23 @@ class FasterWhisperPipeline(Pipeline):
         segments: List[SingleSegment] = []
         total_segments = len(vad_segments)
 
-        # Warn if batch_size is large relative to the number of VAD chunks
-        if batch_size >= total_segments:
-            warnings.warn(
-                f"batch_size ({batch_size}) is >= total VAD chunks ({total_segments}). "
-                "Each stream will receive ≤1 segment so rolling context has no effect. "
-                "Consider reducing --batch_size.",
-                UserWarning,
-                stacklevel=2,
-            )
-        elif batch_size >= total_segments // 2:
-            warnings.warn(
-                f"batch_size ({batch_size}) is more than half the total VAD chunks ({total_segments}). "
-                "Streams will have very few segments; consider reducing --batch_size for better context.",
-                UserWarning,
-                stacklevel=2,
-            )
-
         if self._use_interleaved_context:
+            # Warn if batch_size is large relative to the number of VAD chunks
+            if batch_size >= total_segments:
+                warnings.warn(
+                    f"batch_size ({batch_size}) is >= total VAD chunks ({total_segments}). "
+                    "Each stream will receive ≤1 segment so rolling context has no effect. "
+                    "Consider reducing --batch_size.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            elif batch_size >= total_segments // 2:
+                warnings.warn(
+                    f"batch_size ({batch_size}) is more than half the total VAD chunks ({total_segments}). "
+                    "Streams will have very few segments; consider reducing --batch_size for better context.",
+                    UserWarning,
+                    stacklevel=2,
+                )
             num_streams = batch_size
             # Distribute segments into streams
             k, m = divmod(len(vad_segments), num_streams)
