@@ -142,7 +142,9 @@ def load_align_model(language_code: str, device: str, model_name: Optional[str] 
         pipeline_type = "huggingface"
         align_model = align_model.to(device)
         labels = processor.tokenizer.get_vocab()
-        align_dictionary = {char.lower(): code for char,code in processor.tokenizer.get_vocab().items()}
+        # Some vocabs have ids past the CTC head (Finnish "z" = 34 with 34 outputs); leave those to the wildcard.
+        head_width = align_model.lm_head.out_features
+        align_dictionary = {char.lower(): code for char,code in processor.tokenizer.get_vocab().items() if code < head_width}
 
     align_metadata = {"language": language_code, "dictionary": align_dictionary, "type": pipeline_type}
 
