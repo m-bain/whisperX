@@ -165,9 +165,14 @@ def transcribe_task(args: dict, parser: argparse.ArgumentParser):
     torch.cuda.empty_cache()
 
     # Part 2: Align Loop
-    if not no_align:
+    first_nonempty_result = next(
+        (result for result, _ in results if result["segments"]), None
+    )
+    if not no_align and first_nonempty_result is not None:
         tmp_results = results
         results = []
+        if args["language"] is None:
+            align_language = first_nonempty_result["language"]
         align_model, align_metadata = load_align_model(
             align_language, device, model_name=align_model, model_dir=model_dir, model_cache_only=model_cache_only
         )
@@ -199,6 +204,7 @@ def transcribe_task(args: dict, parser: argparse.ArgumentParser):
                     return_char_alignments=return_char_alignments,
                     print_progress=print_progress,
                 )
+                result["language"] = align_metadata["language"]
 
             results.append((result, audio_path))
 
@@ -236,5 +242,8 @@ def transcribe_task(args: dict, parser: argparse.ArgumentParser):
             results.append((result, input_audio_path))
     # >> Write
     for result, audio_path in results:
-        result["language"] = align_language
+        if task == "translate":
+            result["language"] = align_language
+        else:
+            result.setdefault("language", align_language)
         writer(result, audio_path, writer_args)

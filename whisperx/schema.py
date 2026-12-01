@@ -76,3 +76,4 @@ class AlignedTranscriptionResult(TypedDict):
     """
     segments: List[SingleAlignedSegment]
     word_segments: List[SingleWordSegment]
+    language: NotRequired[str]
