@@ -126,6 +126,8 @@ To **enable Speaker Diarization**, include your Hugging Face access token (read)
 
 <h2 align="left" id="example">Usage 💬 (command line)</h2>
 
+For a grouped reference to model selection, output formats, alignment, VAD, diarization, decoding, and subtitle options, see the [CLI options reference](CLI.md).
+
 ### English
 
 Run whisper on example segment (using default params, whisper small) add `--highlight_words True` to visualise word timings in the .srt file.
