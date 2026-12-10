@@ -82,9 +82,9 @@ class IntervalTree:
         if len(self.starts) == 0:
             return None
 
-        # Calculate midpoints of all segments
-        mids = (self.starts + self.ends) / 2
-        nearest_idx = np.argmin(np.abs(mids - time))
+        # Clamp the query time to each segment to find its closest point.
+        nearest_points = np.clip(time, self.starts, self.ends)
+        nearest_idx = np.argmin(np.abs(nearest_points - time))
         return self.speakers[nearest_idx]
 
 
