@@ -391,6 +391,10 @@ class WriteSRT(SubtitlesWriter):
             print(f"{i}\n{start} --> {end}\n{text}\n", file=file, flush=True)
 
 
+def _single_line_text(text: str) -> str:
+    return re.sub(r"\r\n|[\r\n\t]", " ", text.strip())
+
+
 class WriteTSV(ResultWriter):
     """
     Write a transcript to a file in TSV (tab-separated values) format containing lines like:
@@ -408,7 +412,7 @@ class WriteTSV(ResultWriter):
         for segment in result["segments"]:
             print(round(1000 * segment["start"]), file=file, end="\t")
             print(round(1000 * segment["end"]), file=file, end="\t")
-            print(segment["text"].strip().replace("\t", " "), file=file, flush=True)
+            print(_single_line_text(segment["text"]), file=file, flush=True)
 
 class WriteAudacity(ResultWriter):
     """
@@ -429,7 +433,7 @@ class WriteAudacity(ResultWriter):
         for segment in result["segments"]:
             print(segment["start"], file=file, end=ARROW)
             print(segment["end"], file=file, end=ARROW)
-            print( ( ("[[" + segment["speaker"] + "]]") if "speaker" in segment else "") + segment["text"].strip().replace("\t", " "), file=file, flush=True)
+            print( ( ("[[" + segment["speaker"] + "]]") if "speaker" in segment else "") + _single_line_text(segment["text"]), file=file, flush=True)
 
             
 
