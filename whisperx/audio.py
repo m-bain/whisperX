@@ -142,6 +142,9 @@ def log_mel_spectrogram(
             audio = load_audio(audio)
         audio = torch.from_numpy(audio)
 
+    # Match the float32 mel filters even when audio came from a float64 array.
+    if audio.is_floating_point():
+        audio = audio.float()
     if device is not None:
         audio = audio.to(device)
     if padding > 0:
