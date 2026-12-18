@@ -217,6 +217,7 @@ class ResultWriter:
 
     def __init__(self, output_dir: str):
         self.output_dir = output_dir
+        self._inputs_by_output: dict[str, str] = {}
 
     def __call__(self, result: dict, audio_path: str, options: dict):
         audio_basename = os.path.basename(audio_path)
@@ -225,8 +226,18 @@ class ResultWriter:
             self.output_dir, audio_basename + "." + self.extension
         )
 
+        destination = os.path.abspath(output_path)
+        source = os.path.abspath(audio_path)
+        previous = self._inputs_by_output.get(destination)
+        if previous is not None and previous != source:
+            raise FileExistsError(
+                f"Refusing to overwrite {output_path} for a different input. "
+                "Use distinct input names or separate output directories."
+            )
+
         with open(output_path, "w", encoding="utf-8") as f:
             self.write_result(result, file=f, options=options)
+        self._inputs_by_output[destination] = source
 
     def write_result(self, result: dict, file: TextIO, options: dict):
         raise NotImplementedError
