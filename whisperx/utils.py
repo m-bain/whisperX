@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import re
@@ -249,6 +250,9 @@ class SubtitlesWriter(ResultWriter):
     always_include_hours: bool
     decimal_marker: str
 
+    def _format_text(self, text: str) -> str:
+        return text
+
     def iterate_result(self, result: dict, options: dict):
         raw_max_line_width: Optional[int] = options["max_line_width"]
         max_line_count: Optional[int] = options["max_line_count"]
@@ -298,6 +302,8 @@ class SubtitlesWriter(ResultWriter):
                             line_count += 1
                             timing["word"] = "\n" + timing["word"]
                         line_len = len(timing["word"].strip())
+                    # Format literal text after wrapping and before adding highlight tags.
+                    timing["word"] = self._format_text(timing["word"])
                     subtitle.append(timing)
                     times.append((segment["start"], segment["end"], segment.get("speaker")))
                     if "start" in timing:
@@ -328,7 +334,7 @@ class SubtitlesWriter(ResultWriter):
                 # add [$SPEAKER_ID]: to each subtitle if speaker is available
                 prefix = ""
                 if speaker is not None:
-                    prefix = f"[{speaker}]: "
+                    prefix = self._format_text(f"[{speaker}]: ")
 
                 if highlight_words and has_timing:
                     last = subtitle_start
@@ -355,9 +361,9 @@ class SubtitlesWriter(ResultWriter):
             for segment in result["segments"]:
                 segment_start = self.format_timestamp(segment["start"])
                 segment_end = self.format_timestamp(segment["end"])
-                segment_text = segment["text"].strip().replace("-->", "->")
+                segment_text = self._format_text(segment["text"].strip()).replace("-->", "->")
                 if "speaker" in segment:
-                    segment_text = f"[{segment['speaker']}]: {segment_text}"
+                    segment_text = self._format_text(f"[{segment['speaker']}]: ") + segment_text
                 yield segment_start, segment_end, segment_text
 
     def format_timestamp(self, seconds: float):
@@ -372,6 +378,9 @@ class WriteVTT(SubtitlesWriter):
     extension: str = "vtt"
     always_include_hours: bool = False
     decimal_marker: str = "."
+
+    def _format_text(self, text: str) -> str:
+        return html.escape(text, quote=False)
 
     def write_result(self, result: dict, file: TextIO, options: dict):
         print("WEBVTT\n", file=file)
