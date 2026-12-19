@@ -331,14 +331,17 @@ class SubtitlesWriter(ResultWriter):
                     prefix = f"[{speaker}]: "
 
                 if highlight_words and has_timing:
-                    last = subtitle_start
+                    last_end = min(word_starts)
                     all_words = [timing["word"] for timing in subtitle]
                     for i, this_word in enumerate(subtitle):
                         if "start" in this_word:
                             start = self.format_timestamp(this_word["start"])
                             end = self.format_timestamp(this_word["end"])
-                            if last != start:
-                                yield last, start, prefix + subtitle_text
+                            # Only fill a positive gap. Aligned words can overlap.
+                            if this_word["start"] > last_end:
+                                gap_start = self.format_timestamp(last_end)
+                                if gap_start != start:
+                                    yield gap_start, start, prefix + subtitle_text
 
                             yield start, end, prefix + " ".join(
                                 [
@@ -348,7 +351,7 @@ class SubtitlesWriter(ResultWriter):
                                     for j, word in enumerate(all_words)
                                 ]
                             )
-                            last = end
+                            last_end = max(last_end, this_word["end"])
                 else:
                     yield subtitle_start, subtitle_end, prefix + subtitle_text
         else:
