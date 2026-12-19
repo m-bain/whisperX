@@ -381,6 +381,15 @@ class FasterWhisperPipeline(Pipeline):
 
             vad_segments = interleaved_segments
 
+        def unpack_prediction(output):
+            text = output['text']
+            avg_logprob = output['avg_logprob']
+            if isinstance(text, list):
+                text = text[0]
+            if isinstance(avg_logprob, list):
+                avg_logprob = avg_logprob[0]
+            return text, avg_logprob
+
         for idx, out in enumerate(self.__call__(data(audio, vad_segments), batch_size=batch_size, num_workers=num_workers)):
             if print_progress:
                 base_progress = ((idx + 1) / total_segments) * 100
@@ -389,12 +398,7 @@ class FasterWhisperPipeline(Pipeline):
             if progress_callback is not None:
                 progress_callback(((idx + 1) / total_segments) * 100)
 
-            text = out['text']
-            avg_logprob = out['avg_logprob']
-            if isinstance(text, list):
-                text = text[0]
-            if isinstance(avg_logprob, list):
-                avg_logprob = avg_logprob[0]
+            text, avg_logprob = unpack_prediction(out)
             
             if verbose:
                 print(f"Transcript: [{round(vad_segments[idx]['start'], 3)} --> {round(vad_segments[idx]['end'], 3)}] {text}")
@@ -428,13 +432,10 @@ class FasterWhisperPipeline(Pipeline):
 
             # Runs the model again just on 'first_batch_segments'
             for i, out in enumerate(self.__call__(data(audio, first_batch_segments), batch_size=batch_size, num_workers=num_workers)):
-                text = out['text']
-                # Overwrite the existing text with the new wrap-around text
-                if isinstance(text, list):
-                    text = text[0]
+                text, avg_logprob = unpack_prediction(out)
                 if verbose:
                     logger.info(f"[INTERLEAVED] Segment {i} context redo:     {text[:80]}...")
-                segments[i]['text'] = text
+                segments[i].update(text=text, avg_logprob=avg_logprob)
         # Sort segments by start time to restore original order
         segments.sort(key=lambda x: x['start'])
 
