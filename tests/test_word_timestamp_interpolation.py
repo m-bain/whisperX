@@ -85,6 +85,27 @@ class TestAlignWithWildcards:
         )
         return result
 
+    def test_lowercase_expansion_keeps_token_indices(self):
+        # The label İ lowercases to two code points but is one dictionary key.
+        dictionary = {"<pad>": 0, "i": 1, "|": 2, "b": 3, "İ".lower(): 4}
+        emission = torch.full((6, len(dictionary)), -10.0)
+        emission[range(6), [0, 4, 0, 2, 3, 0]] = 10.0
+
+        result = align(
+            [{"text": "İ b", "start": 0.0, "end": 0.6}],
+            _make_mock_model(emission, dictionary),
+            {"language": "tr", "dictionary": dictionary, "type": "torchaudio"},
+            torch.zeros(9600),
+            device="cpu",
+            return_char_alignments=True,
+        )
+
+        chars = result["segments"][0]["chars"]
+        assert [(c["char"], c["start"]) for c in chars] == [
+            ("İ", 0.1), (" ", 0.3), ("b", 0.4)
+        ]
+        assert result["word_segments"][1]["start"] == 0.4
+
     def test_known_chars_get_timestamps(self):
         """Baseline: words with all known chars get timestamps."""
         result = self._run_align("the cat sat")
