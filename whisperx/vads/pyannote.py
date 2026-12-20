@@ -95,7 +95,7 @@ class Binarize:
         super().__init__()
 
         self.onset = onset
-        self.offset = offset or onset
+        self.offset = onset if offset is None else offset
 
         self.pad_onset = pad_onset
         self.pad_offset = pad_offset
@@ -123,6 +123,8 @@ class Binarize:
 
         # annotation meant to store 'active' regions
         active = Annotation()
+        if num_frames == 0:
+            return active
         for k, k_scores in enumerate(scores.data.T):
 
             label = k if scores.labels is None else scores.labels[k]
@@ -130,8 +132,8 @@ class Binarize:
             # initial state
             start = timestamps[0]
             is_active = k_scores[0] > self.onset
-            curr_scores = [k_scores[0]]
-            curr_timestamps = [start]
+            curr_scores = [k_scores[0]] if is_active else []
+            curr_timestamps = [start] if is_active else []
             t = start
             for t, y in zip(timestamps[1:], k_scores[1:]):
                 # currently active
@@ -148,21 +150,24 @@ class Binarize:
                         curr_scores = curr_scores[min_score_div_idx + 1:]
                         curr_timestamps = curr_timestamps[min_score_div_idx + 1:]
                     # switching from active to inactive
-                    elif y < self.offset:
+                    if y < self.offset:
                         region = Segment(start - self.pad_onset, t + self.pad_offset)
                         active[region, k] = label
                         start = t
                         is_active = False
                         curr_scores = []
                         curr_timestamps = []
-                    curr_scores.append(y)
-                    curr_timestamps.append(t)
+                    else:
+                        curr_scores.append(y)
+                        curr_timestamps.append(t)
                 # currently inactive
                 else:
                     # switching from inactive to active
                     if y > self.onset:
                         start = t
                         is_active = True
+                        curr_scores = [y]
+                        curr_timestamps = [t]
 
             # if active at the end, add final region
             if is_active:
