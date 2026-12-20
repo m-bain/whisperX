@@ -105,6 +105,10 @@ DEFAULT_ALIGN_MODELS_HF = {
     "tl": "Khalsuu/filipino-wav2vec2-l-xls-r-300m-official",
     "sv": "KBLab/wav2vec2-large-voxrex-swedish",
     "id": "cahya/wav2vec2-large-xlsr-indonesian",
+    "bn": "Fairforth/align-20m",
+    "ta": "Fairforth/align-20m",
+    "kk": "Fairforth/align-20m",
+    "lt": "Fairforth/align-20m",
 }
 
 
