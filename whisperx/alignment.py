@@ -333,8 +333,7 @@ def align(
 
         char_segments = merge_repeats(path, text_clean)
 
-        duration = t2 - t1
-        ratio = duration * waveform_segment.size(0) / (trellis.size(0) - 1)
+        ratio = 320 / SAMPLE_RATE  # wav2vec2 emits one frame every 320 samples (20 ms)
 
         # assign timestamps to aligned characters
         char_segments_arr = []
