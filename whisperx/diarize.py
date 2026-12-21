@@ -1,6 +1,5 @@
 import numpy as np
 import pandas as pd
-from pyannote.audio import Pipeline
 from typing import Optional, Union, List, Tuple
 import torch
 
@@ -96,6 +95,8 @@ class DiarizationPipeline:
         device: Optional[Union[str, torch.device]] = "cpu",
         cache_dir=None,
     ):
+        from pyannote.audio import Pipeline
+
         if isinstance(device, str):
             device = torch.device(device)
         model_config = model_name or "pyannote/speaker-diarization-community-1"

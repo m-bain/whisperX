@@ -14,7 +14,7 @@ from transformers.pipelines.pt_utils import PipelineIterator
 
 from whisperx.audio import N_SAMPLES, SAMPLE_RATE, load_audio, log_mel_spectrogram
 from whisperx.schema import SingleSegment, TranscriptionResult, ProgressCallback
-from whisperx.vads import Vad, Silero, Pyannote
+from whisperx.vads import Vad, Silero
 from whisperx.device_utils import get_default_device, get_device_type
 from whisperx.log_utils import get_logger
 
@@ -302,6 +302,8 @@ class FasterWhisperPipeline(Pipeline):
             waveform = self.vad_model.preprocess_audio(audio)
             merge_chunks =  self.vad_model.merge_chunks
         else:
+            from whisperx.vads import Pyannote
+
             waveform = Pyannote.preprocess_audio(audio)
             merge_chunks = Pyannote.merge_chunks
 
@@ -591,6 +593,8 @@ def load_model(
         if vad_method == "silero":
             vad_model = Silero(**default_vad_options)
         elif vad_method == "pyannote":
+            from whisperx.vads import Pyannote
+
             if get_device_type(device) in ("cuda", "npu"):
                 device_vad = f'{get_device_type(device)}:{device_index}'
             else:
