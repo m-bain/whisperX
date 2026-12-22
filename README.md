@@ -174,6 +174,33 @@ See more examples in other languages [here](EXAMPLES.md).
 
 ## Python usage 🐍
 
+### Basic transcription on CPU
+
+Save a short recording as `audio.wav` in your working directory and make sure
+`ffmpeg` is on your PATH. The first run downloads the model.
+
+```python
+import whisperx
+
+model = whisperx.load_model("tiny", device="cpu", compute_type="int8")
+audio = whisperx.load_audio("audio.wav")
+result = model.transcribe(audio, batch_size=1)
+
+for segment in result["segments"]:
+    print(segment["text"].strip())
+```
+
+This prints one line per speech segment. For example:
+
+```text
+Hello world. This is my first speech recognition test.
+```
+
+The `tiny` model and `int8` computation keep memory use low.
+`batch_size=1` processes one audio chunk at a time.
+
+### Transcription, alignment and speaker diarization on GPU
+
 ```python
 import whisperx
 import gc
