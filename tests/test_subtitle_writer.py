@@ -18,7 +18,7 @@ def test_aligned_subtitle_spacing(tmp_path, format_name, language, tokens, expec
         {"word": tokens[0], "start": 0.0, "end": 0.5},
         {"word": tokens[1], "start": 0.5, "end": 1.0},
     ]
-    # align() returns word timings without a top-level language key.
+    # Older align() results have word timings but no top-level language key.
     result = {
         "segments": [{"start": 0.0, "end": 1.0, "text": expected, "words": words}],
         "word_segments": words,
