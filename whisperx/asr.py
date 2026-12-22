@@ -1,7 +1,7 @@
 import os
 import warnings
 from typing import List, Optional, Union
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import ctranslate2
 import faster_whisper
@@ -130,6 +130,16 @@ class WhisperModel(faster_whisper.WhisperModel):
 
         return self.model.encode(features, to_cpu=to_cpu)
 
+
+@dataclass
+class _TranscriptionState:
+    """Decoder inputs shared only by batches of one transcribe() call."""
+
+    tokenizer: Tokenizer
+    options: TranscriptionOptions
+    context_tokens: Optional[List[List[int]]] = None
+
+
 class FasterWhisperPipeline(Pipeline):
     """
     Huggingface Pipeline wrapper for FasterWhisperModel.
@@ -179,18 +189,11 @@ class FasterWhisperPipeline(Pipeline):
         super(Pipeline, self).__init__()
         self.vad_model = vad
         self._vad_params = vad_params
-        self.previous_batch_context_tokens = []
-        self.last_segment_tokens_per_stream = []
-        self.stream_segment_indices = []
-        self.segment_output_tokens = {}  # Track output tokens per stream:segment for verification
-        self.batch_counter = 0  # Track batch boundaries
-        self._use_interleaved_context = False  # Internal flag: set True by transcribe() when interleaved context is active
 
-    def _sanitize_parameters(self, **kwargs):
-        preprocess_kwargs = {}
-        if "tokenizer" in kwargs:
-            preprocess_kwargs["maybe_arg"] = kwargs["maybe_arg"]
-        return preprocess_kwargs, {}, {}
+    def _sanitize_parameters(self, state=None, **kwargs):
+        # Forward the same request state to each batch in this iterator.
+        forward_params = {"state": state} if state is not None else {}
+        return {}, forward_params, {}
 
     def preprocess(self, audio):
         audio = audio['inputs']
@@ -202,35 +205,32 @@ class FasterWhisperPipeline(Pipeline):
         )
         return {'inputs': features}
 
-    def _forward(self, model_inputs):
+    def _forward(self, model_inputs, state: Optional[_TranscriptionState] = None):
+        if state is None:
+            # Direct pipeline calls use the configured defaults.
+            state = _TranscriptionState(self.tokenizer, self.options)
         current_batch_size = model_inputs['inputs'].shape[0]
-        valid_contexts = self.previous_batch_context_tokens[:current_batch_size]
-
-        self.batch_counter += 1
+        contexts = state.context_tokens
 
         outputs = self.model.generate_segment_batched(
             model_inputs['inputs'],
-            self.tokenizer,
-            self.options,
-            previous_batch_context_tokens=valid_contexts,
+            state.tokenizer,
+            state.options,
+            previous_batch_context_tokens=contexts[:current_batch_size] if contexts is not None else None,
         )
 
         # Rolling context update: accumulate output tokens per stream (only when interleaved context is active)
-        if self._use_interleaved_context:
+        if contexts is not None:
             initial_prompt_length = 0
-            if self.options.initial_prompt is not None:
-                initial_prompt = " " + self.options.initial_prompt.strip()
-                initial_prompt_length = len(self.tokenizer.encode(initial_prompt))
+            if state.options.initial_prompt is not None:
+                initial_prompt = " " + state.options.initial_prompt.strip()
+                initial_prompt_length = len(state.tokenizer.encode(initial_prompt))
 
             max_context_window = max(0, 224 - initial_prompt_length)
 
-            for i in range(current_batch_size):
-                if i < len(self.previous_batch_context_tokens):
-                    tokens = outputs['tokens'][i]
-                    self.last_segment_tokens_per_stream[i] = tokens
-                    self.previous_batch_context_tokens[i].extend(tokens)
-                    self.previous_batch_context_tokens[i] = self.previous_batch_context_tokens[i][-max_context_window:]
-                    self.stream_segment_indices[i] += 1
+            for i, tokens in enumerate(outputs['tokens']):
+                contexts[i].extend(tokens)
+                contexts[i] = contexts[i][-max_context_window:]
 
         return outputs
 
@@ -282,13 +282,6 @@ class FasterWhisperPipeline(Pipeline):
         if batch_size is None or batch_size < 1:
             batch_size = 1
 
-        # Gate all interleaved-context machinery on the interleaved_context flag
-        self._use_interleaved_context = interleaved_context and batch_size > 1
-
-        self.previous_batch_context_tokens = [[] for _ in range(batch_size)]
-        self.last_segment_tokens_per_stream = [[] for _ in range(batch_size)]
-        self.stream_segment_indices = [0 for _ in range(batch_size)]
-
         def data(audio, segments):
             for seg in segments:
                 f1 = int(seg['start'] * SAMPLE_RATE)
@@ -312,34 +305,30 @@ class FasterWhisperPipeline(Pipeline):
             onset=self._vad_params["vad_onset"],
             offset=self._vad_params["vad_offset"],
         )
-        if self.tokenizer is None:
-            language = language or self.detect_language(audio)
-            task = task or "transcribe"
-            self.tokenizer = Tokenizer(
+        # Treat the pipeline's tokenizer and options as read-only defaults.
+        tokenizer = self.tokenizer
+        if not language:
+            language = tokenizer.language_code if tokenizer is not None else self.detect_language(audio)
+        if tokenizer is None or language != tokenizer.language_code or task is not None:
+            if task is None:
+                # faster-whisper stores the preset task as a token ID.
+                translate = tokenizer is not None and tokenizer.task == tokenizer.translate
+                task = "translate" if translate else "transcribe"
+            tokenizer = Tokenizer(
                 self.model.hf_tokenizer,
                 self.model.model.is_multilingual,
                 task=task,
                 language=language,
             )
-        else:
-            language = language or self.tokenizer.language_code
-            task = task or self.tokenizer.task
-            if task != self.tokenizer.task or language != self.tokenizer.language_code:
-                self.tokenizer = Tokenizer(
-                    self.model.hf_tokenizer,
-                    self.model.model.is_multilingual,
-                    task=task,
-                    language=language,
-                )
 
+        options = self.options
         if self.suppress_numerals:
-            previous_suppress_tokens = self.options.suppress_tokens
-            numeral_symbol_tokens = find_numeral_symbol_tokens(self.tokenizer)
+            numeral_symbol_tokens = find_numeral_symbol_tokens(tokenizer)
             logger.info("Suppressing numeral and symbol tokens")
-            new_suppressed_tokens = numeral_symbol_tokens + self.options.suppress_tokens
-            new_suppressed_tokens = list(set(new_suppressed_tokens))
-            self.options = replace(self.options, suppress_tokens=new_suppressed_tokens)
+            suppressed = numeral_symbol_tokens + options.suppress_tokens
+            options = replace(options, suppress_tokens=list(set(suppressed)))
 
+        state = _TranscriptionState(tokenizer, options)
         segments: List[SingleSegment] = []
         total_segments = len(vad_segments)
 
@@ -360,8 +349,9 @@ class FasterWhisperPipeline(Pipeline):
                 stacklevel=2,
             )
 
-        if self._use_interleaved_context:
+        if interleaved_context and batch_size > 1:
             num_streams = batch_size
+            state.context_tokens = [[] for _ in range(num_streams)]
             # Distribute segments into streams
             k, m = divmod(len(vad_segments), num_streams)
             stream_segments = []
@@ -381,7 +371,15 @@ class FasterWhisperPipeline(Pipeline):
 
             vad_segments = interleaved_segments
 
-        for idx, out in enumerate(self.__call__(data(audio, vad_segments), batch_size=batch_size, num_workers=num_workers)):
+        def decode(segments):
+            return self(
+                data(audio, segments),
+                batch_size=batch_size,
+                num_workers=num_workers,
+                state=state,
+            )
+
+        for idx, out in enumerate(decode(vad_segments)):
             if print_progress:
                 base_progress = ((idx + 1) / total_segments) * 100
                 percent_complete = base_progress / 2 if combined_progress else base_progress
@@ -407,27 +405,11 @@ class FasterWhisperPipeline(Pipeline):
                 }
             )
 
-
-        if interleaved_context and batch_size > 1:
-            # After first pass, self.previous_batch_context_tokens contains accumulated context
-            # from multiple segments of each stream. Use this for proper wrap-around.
-            accumulated_context = [list(t) for t in self.previous_batch_context_tokens[:batch_size]]
-            # Prepare context for the wrap-around re-run:
-            # Stream 0 stays empty (very start of audio)
-            # Stream i gets context from Stream i-1's accumulated context
-            new_rerun_context = [[] for _ in range(batch_size)]
-            for i in range(1, batch_size):
-                new_rerun_context[i] = accumulated_context[i - 1]
-            # Temporarily overwrite previous_batch_context_tokens for the re-run
-            self.previous_batch_context_tokens = new_rerun_context
+        if state.context_tokens is not None:
+            # Re-run each stream's first segment with the preceding stream's history.
+            state.context_tokens = [[]] + state.context_tokens[:-1]
             first_batch_segments = vad_segments[:batch_size]
-
-            # Reset last_segment_tokens_per_stream and segment index counter for interleaved context pass
-            self.last_segment_tokens_per_stream = [[] for _ in range(batch_size)]
-            self.stream_segment_indices = [0 for _ in range(batch_size)]
-
-            # Runs the model again just on 'first_batch_segments'
-            for i, out in enumerate(self.__call__(data(audio, first_batch_segments), batch_size=batch_size, num_workers=num_workers)):
+            for i, out in enumerate(decode(first_batch_segments)):
                 text = out['text']
                 # Overwrite the existing text with the new wrap-around text
                 if isinstance(text, list):
@@ -437,14 +419,6 @@ class FasterWhisperPipeline(Pipeline):
                 segments[i]['text'] = text
         # Sort segments by start time to restore original order
         segments.sort(key=lambda x: x['start'])
-
-        # revert the tokenizer if multilingual inference is enabled
-        if self.preset_language is None:
-            self.tokenizer = None
-
-        # revert suppressed tokens if suppress_numerals is enabled
-        if self.suppress_numerals:
-            self.options = replace(self.options, suppress_tokens=previous_suppress_tokens)
 
         return {"segments": segments, "language": language}
 
