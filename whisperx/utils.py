@@ -319,7 +319,7 @@ class SubtitlesWriter(ResultWriter):
                 else:
                     subtitle_start = self.format_timestamp(times[0][0])
                     subtitle_end = self.format_timestamp(times[0][1])
-                if result["language"] in LANGUAGES_WITHOUT_SPACES:
+                if result.get("language") in LANGUAGES_WITHOUT_SPACES:
                     subtitle_text = "".join([word["word"] for word in subtitle])
                 else:
                     subtitle_text = " ".join([word["word"] for word in subtitle])
