@@ -157,7 +157,7 @@ class SubtitlesProcessor:
                 start_time = fragment_words[0]['start']
                 end_time = fragment_words[-1]['end']
                 next_start_time_for_word = words[split_point + 1]['start'] if split_point + 1 < len(words) else None
-                if next_start_time_for_word and (next_start_time_for_word - end_time) <= 0.8:
+                if next_start_time_for_word is not None and 0 < next_start_time_for_word - end_time <= 0.8:
                     end_time = next_start_time_for_word
             else:
                 fragment = prefix.join(fragment_words).strip()
@@ -189,7 +189,7 @@ class SubtitlesProcessor:
                 start_time = elapsed_time
                 end_time = elapsed_time + current_duration
 
-            if next_start_time and (next_start_time - end_time) <= 0.8:
+            if next_start_time is not None and 0 < next_start_time - end_time <= 0.8:
                 end_time = next_start_time
 
             subtitles.append({
