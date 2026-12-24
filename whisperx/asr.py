@@ -14,7 +14,7 @@ from transformers.pipelines.pt_utils import PipelineIterator
 
 from whisperx.audio import N_SAMPLES, SAMPLE_RATE, load_audio, log_mel_spectrogram
 from whisperx.schema import SingleSegment, TranscriptionResult, ProgressCallback
-from whisperx.vads import Vad, Silero, Pyannote
+from whisperx.vads import Vad, Silero, Pyannote, PYANNOTE_IMPORT_ERROR
 from whisperx.device_utils import get_default_device, get_device_type
 from whisperx.log_utils import get_logger
 
@@ -302,6 +302,11 @@ class FasterWhisperPipeline(Pipeline):
             waveform = self.vad_model.preprocess_audio(audio)
             merge_chunks =  self.vad_model.merge_chunks
         else:
+            if Pyannote is None:
+                raise ImportError(
+                    "A custom vad_model that is not a whisperx Vad requires pyannote-audio "
+                    f"for pre/post-processing, which is not available ({PYANNOTE_IMPORT_ERROR!r})."
+                ) from PYANNOTE_IMPORT_ERROR
             waveform = Pyannote.preprocess_audio(audio)
             merge_chunks = Pyannote.merge_chunks
 
@@ -588,6 +593,12 @@ def load_model(
         print("Use manually assigned vad_model. vad_method is ignored.")
         vad_model = vad_model
     else:
+        if vad_method == "pyannote" and Pyannote is None:
+            logger.warning(
+                f"Pyannote VAD is not available ({PYANNOTE_IMPORT_ERROR!r}); "
+                "falling back to Silero VAD."
+            )
+            vad_method = "silero"
         if vad_method == "silero":
             vad_model = Silero(**default_vad_options)
         elif vad_method == "pyannote":
