@@ -267,7 +267,11 @@ class SubtitlesWriter(ResultWriter):
             times: list[tuple] = []
             last = result["segments"][0]["start"]
             for segment in result["segments"]:
-                for i, original_timing in enumerate(segment["words"]):
+                words = segment["words"]
+                if not words and segment["text"].strip():
+                    # align() returns no words for segments it could not align; keep their text as one cue
+                    words = [{"word": segment["text"].strip(), "start": segment["start"], "end": segment["end"]}]
+                for i, original_timing in enumerate(words):
                     timing = original_timing.copy()
                     long_pause = not preserve_segments
                     if "start" in timing:
