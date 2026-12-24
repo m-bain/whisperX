@@ -122,6 +122,7 @@ TO_LANGUAGE_CODE = {
     "moldovan": "ro",
     "sinhalese": "si",
     "castilian": "es",
+    "filipino": "tl",
 }
 
 LANGUAGES_WITHOUT_SPACES = ["ja", "zh"]
