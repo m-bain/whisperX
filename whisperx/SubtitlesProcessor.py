@@ -71,6 +71,12 @@ class SubtitlesProcessor:
                 words[i]['start'] = 0
                 words[i]['end'] = 0
 
+        # Estimated times must stay within the audio: a long unaligned word
+        # before an early next word/segment would otherwise start before 0,
+        # which format_timestamp() rejects when saving.
+        words[i]['start'] = max(0, words[i]['start'])
+        words[i]['end'] = max(words[i]['start'], words[i]['end'])
+
 
 
     def process_segments(self, advanced_splitting=True):
