@@ -285,11 +285,13 @@ def align(
 
         # TODO: Probably can get some speedup gain with batched inference here
         waveform_segment = audio[:, f1:f2]
+        # Padding for the model does not extend the audio duration.
+        num_samples = waveform_segment.shape[-1]
         # Handle the minimum input length for wav2vec2 models
-        if waveform_segment.shape[-1] < 400:
-            lengths = torch.as_tensor([waveform_segment.shape[-1]]).to(device)
+        if num_samples < 400:
+            lengths = torch.as_tensor([num_samples]).to(device)
             waveform_segment = torch.nn.functional.pad(
-                waveform_segment, (0, 400 - waveform_segment.shape[-1])
+                waveform_segment, (0, 400 - num_samples)
             )
         else:
             lengths = None
@@ -333,8 +335,8 @@ def align(
 
         char_segments = merge_repeats(path, text_clean)
 
-        duration = t2 - t1
-        ratio = duration * waveform_segment.size(0) / (trellis.size(0) - 1)
+        duration = num_samples / SAMPLE_RATE
+        ratio = duration / (trellis.size(0) - 1)
 
         # assign timestamps to aligned characters
         char_segments_arr = []

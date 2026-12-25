@@ -1,11 +1,16 @@
-"""Test that align() produces word-level timestamps for unalignable characters."""
+"""Tests for word-level alignment timestamps."""
+
+from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
+import pytest
 import torch
-from unittest.mock import MagicMock
+from nltk.tokenize import PunktSentenceTokenizer
 
+import whisperx.alignment as alignment
 from whisperx.alignment import align
+from whisperx.audio import SAMPLE_RATE
 from whisperx.utils import interpolate_nans
 
 
@@ -49,6 +54,28 @@ def _make_emission(num_frames, dictionary, transcript_chars, blank_id=0):
                 emission[t, blank_id] = -3.0  # suppress blank
 
     return emission
+
+
+@pytest.mark.parametrize("end, channels", [(2.25, 1), (1.25, 2)])
+def test_alignment_uses_the_duration_of_the_audio_slice(monkeypatch, end, channels):
+    monkeypatch.setattr(alignment, "nltk_load", lambda _: PunktSentenceTokenizer())
+    dictionary = {"<pad>": 0, "a": 1}
+    metadata = {"language": "en", "dictionary": dictionary, "type": "torchaudio"}
+    audio = torch.zeros((channels, int(1.25 * SAMPLE_RATE)))
+    emission = _make_emission(16, dictionary, "a")
+
+    def align_word(waveform, segment_end):
+        logits = emission.expand(waveform.size(0), -1, -1)
+        model = MagicMock(return_value=(logits, None))
+        transcript = [{"text": "a", "start": 0.25, "end": segment_end}]
+        return align(transcript, model, metadata, waveform, "cpu")["word_segments"][0]
+
+    expected = align_word(audio[:1], 1.25)
+    actual = align_word(audio, end)
+
+    assert 0.25 < actual["start"] < actual["end"] <= 1.25
+    assert actual["start"] == expected["start"]
+    assert actual["end"] == expected["end"]
 
 
 class TestAlignWithWildcards:
