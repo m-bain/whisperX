@@ -104,7 +104,7 @@ class SubtitlesProcessor:
         words = segment.get('words', segment['text'].split())
         add_space = 0 if self.lang in ['zh', 'ja'] else 1
 
-        total_char_count = sum(len(word['word']) if isinstance(word, dict) else len(word) + add_space for word in words)
+        total_char_count = sum(len(word['word'] if isinstance(word, dict) else word) + add_space for word in words)
         char_count_after = total_char_count
 
         for i, word in enumerate(words):
@@ -123,7 +123,7 @@ class SubtitlesProcessor:
                 if char_count_before >= self.min_char_length_splitter:
                     split_points.append(midpoint)
                     last_split_point = midpoint + 1
-                    char_count = sum(len(words[j]['word']) if isinstance(words[j], dict) else len(words[j]) + add_space for j in range(last_split_point, i + 1))
+                    char_count = sum(len(words[j]['word'] if isinstance(words[j], dict) else words[j]) + add_space for j in range(last_split_point, i + 1))
 
             elif word_text.endswith(self.comma) and char_count_before >= self.min_char_length_splitter and char_count_after >= self.min_char_length_splitter:
                 split_points.append(i)
