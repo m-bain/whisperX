@@ -85,6 +85,11 @@ class TestAlignWithWildcards:
         )
         return result
 
+    def test_alignment_preserves_language(self, monkeypatch):
+        monkeypatch.setitem(self.METADATA, "language", "pl")
+        result = self._run_align("kot")
+        assert result["language"] == "pl"
+
     def test_known_chars_get_timestamps(self):
         """Baseline: words with all known chars get timestamps."""
         result = self._run_align("the cat sat")

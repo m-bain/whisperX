@@ -71,8 +71,7 @@ class TranscriptionResult(TypedDict):
 
 
 class AlignedTranscriptionResult(TypedDict):
-    """
-    A list of segments and word segments of a speech.
-    """
+    """Aligned segments, word timings, and the alignment model's language code."""
     segments: List[SingleAlignedSegment]
     word_segments: List[SingleWordSegment]
+    language: str
