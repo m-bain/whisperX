@@ -46,3 +46,20 @@ def test_load_align_model_falls_back_to_hf_when_torchaudio_missing():
     remapped_name = proc_cls.from_pretrained.call_args.args[0]
     assert remapped_name == A.TORCHAUDIO_PIPELINE_TO_HF["WAV2VEC2_ASR_BASE_960H"]
     assert model_cls.from_pretrained.call_args.args[0] == remapped_name
+
+
+def test_hf_fallback_mapping_is_exact():
+    """Pin the exact HF checkpoint for each torchaudio bundle.
+
+    The fr/de/es/it checkpoints only exist on the Hub with the ``-ft-``
+    infix (``facebook/wav2vec2-base-10k-voxpopuli-ft-fr`` etc.); the
+    non-``-ft-`` names return 404, which broke the fallback for those
+    languages.
+    """
+    assert A.TORCHAUDIO_PIPELINE_TO_HF == {
+        "WAV2VEC2_ASR_BASE_960H": "facebook/wav2vec2-base-960h",
+        "VOXPOPULI_ASR_BASE_10K_FR": "facebook/wav2vec2-base-10k-voxpopuli-ft-fr",
+        "VOXPOPULI_ASR_BASE_10K_DE": "facebook/wav2vec2-base-10k-voxpopuli-ft-de",
+        "VOXPOPULI_ASR_BASE_10K_ES": "facebook/wav2vec2-base-10k-voxpopuli-ft-es",
+        "VOXPOPULI_ASR_BASE_10K_IT": "facebook/wav2vec2-base-10k-voxpopuli-ft-it",
+    }
