@@ -165,11 +165,11 @@ def test_pyannote_skipped_on_linux_aarch64():
 @pytest.mark.parametrize("env", PYANNOTE_PLATFORMS, ids=lambda e: e["sys_platform"])
 def test_torchaudio_matches_torch_wherever_pyannote_is_installed(env):
     """pyannote-audio requires torchaudio unconstrained; without a pin next to
-    torch~=2.8.0, resolvers pick torchaudio 2.11 and imports crash (#1530)."""
+    torch~=2.9.0, resolvers pick torchaudio 2.11 and imports crash (#1530)."""
     reqs = _base_requirements()
     assert reqs["pyannote-audio"].marker.evaluate(env) is True
     assert reqs["torchaudio"].marker.evaluate(env) is True
-    assert Version("2.8.0") in reqs["torchaudio"].specifier
+    assert Version("2.9.0") in reqs["torchaudio"].specifier
     assert Version("2.11.0") not in reqs["torchaudio"].specifier
 
 
