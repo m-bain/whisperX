@@ -28,6 +28,7 @@ def test_load_align_model_falls_back_to_hf_when_torchaudio_missing():
     fake_processor = mock.MagicMock()
     fake_processor.tokenizer.get_vocab.return_value = fake_vocab
     fake_model = mock.MagicMock()
+    fake_model.to.return_value.lm_head.out_features = len(fake_vocab)
 
     with mock.patch.object(A, "torchaudio", None), mock.patch.object(
         A, "Wav2Vec2Processor"
