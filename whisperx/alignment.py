@@ -2,6 +2,7 @@
 Forced Alignment with Whisper
 C. Max Bain
 """
+import unicodedata
 from dataclasses import dataclass
 from typing import Iterable, Optional, Union, List
 
@@ -149,6 +150,35 @@ def load_align_model(language_code: str, device: str, model_name: Optional[str] 
     return align_model, align_metadata
 
 
+# Punctuation is not spoken, so it gets no token and no wildcard in the alignment.
+# These marks are read aloud ("percent", "and", "at", "number", "slash", "section"),
+# so they keep the wildcard like digits and symbols. They are looked up in NFKC form,
+# which also covers the fullwidth and small forms (％ ＆ ＠ ＃ ／ ﹪ ﹠ ﹫ ﹟).
+SPOKEN_PUNCTUATION = frozenset("%‰‱٪؉؊&@#/§")
+APOSTROPHES = ("'", "\u2019")
+
+
+def _silent_punctuation(text: str, cdx: int) -> bool:
+    """Whether text[cdx] is punctuation that must be left out of the alignment.
+
+    Every character of Unicode category P* (quotes, brackets, dashes and hyphens,
+    , ; : . ! ? and their CJK forms) has no sound of its own. If it were aligned,
+    as a dictionary letter or as the wildcard, it would claim a frame of its own,
+    often in the pause before or after the word, and the word's start or end
+    would stretch to that frame. Two kinds are kept: an apostrophe between two
+    letters or digits, which is part of the word ("don't", "o'clock"), and the
+    marks in SPOKEN_PUNCTUATION.
+    """
+    char = text[cdx]
+    if not unicodedata.category(char).startswith("P"):
+        return False
+    if unicodedata.normalize("NFKC", char) in SPOKEN_PUNCTUATION:
+        return False
+    if char in APOSTROPHES and 0 < cdx < len(text) - 1 and text[cdx - 1].isalnum() and text[cdx + 1].isalnum():
+        return False
+    return True
+
+
 def align(
     transcript: Iterable[SingleSegment],
     model: torch.nn.Module,
@@ -218,11 +248,20 @@ def align(
             # wav2vec2 models use "|" character to represent spaces
             if model_lang not in LANGUAGES_WITHOUT_SPACES:
                 char_ = char_.replace(" ", "|")
+            # a curly apostrophe inside a word is the apostrophe letter
+            if char_ == "\u2019" and char_ not in model_dictionary and "'" in model_dictionary:
+                char_ = "'"
 
             # ignore whitespace at beginning and end of transcript
             if cdx < num_leading:
                 pass
             elif cdx > len(text) - num_trailing - 1:
+                pass
+            elif _silent_punctuation(text, cdx):
+                # not spoken: no token, no wildcard
+                pass
+            elif char_ == "|" and (not clean_char or clean_char[-1] == "|"):
+                # a word made only of punctuation leaves two spaces: keep one word boundary
                 pass
             elif char_ in model_dictionary.keys():
                 clean_char.append(char_)
@@ -231,6 +270,10 @@ def align(
                 # unknown char (digit, symbol, foreign script) — use wildcard
                 clean_char.append(char_)
                 clean_cdx.append(cdx)
+        while clean_char and clean_char[-1] == "|":
+            # the segment ended with a word made only of punctuation
+            clean_char.pop()
+            clean_cdx.pop()
 
         clean_wdx = list(range(len(per_word)))
 
