@@ -278,7 +278,8 @@ def align(
             aligned_segments.append(aligned_seg)
             continue
 
-        text_clean = "".join(segment_data[sdx]["clean_char"])
+        # Keep one token per source character even when lowercasing expands it.
+        text_clean = segment_data[sdx]["clean_char"]
 
         f1 = int(t1 * SAMPLE_RATE)
         f2 = int(t2 * SAMPLE_RATE)
