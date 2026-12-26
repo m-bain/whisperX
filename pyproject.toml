@@ -15,7 +15,15 @@ dependencies = [
     "numpy>=2.1.0",
     "omegaconf>=2.3.0",
     "pandas>=2.2.3",
-    "pyannote-audio>=4.0.0",
+    # pyannote.audio has no wheels for Linux aarch64 (torchcodec dependency);
+    # skip it there and rely on Silero VAD / no diarization instead.
+    "pyannote-audio>=4.0.0,<4.2; (sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'darwin' or sys_platform == 'win32'",
+    # pyannote-audio pulls in torchaudio unconstrained; keep it ABI-matched with
+    # torch~=2.8.0 wherever pyannote-audio is installed (#1530).
+    "torchaudio~=2.8.0; (sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'darwin' or sys_platform == 'win32'",
+    # used by interpolate_nans(method="nearest") in alignment; previously only
+    # arrived transitively via pyannote-audio
+    "scipy>=1.15.1",
     "huggingface-hub>=0.28.1",
     "torch~=2.8.0",
     "torchvision~=0.23.0",

@@ -1,5 +1,7 @@
 from typing import Optional
 
+import pandas as pd
+
 
 class Vad:
     def __init__(self, vad_onset):

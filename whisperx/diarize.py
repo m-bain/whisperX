@@ -95,8 +95,13 @@ class DiarizationPipeline:
         device: Optional[Union[str, torch.device]] = "cpu",
         cache_dir=None,
     ):
-        from pyannote.audio import Pipeline
-
+        try:
+            from pyannote.audio import Pipeline
+        except (ImportError, OSError) as e:
+            raise ImportError(
+                "Speaker diarization requires pyannote-audio, which is not available "
+                f"on this installation ({e!r})."
+            ) from e
         if isinstance(device, str):
             device = torch.device(device)
         model_config = model_name or "pyannote/speaker-diarization-community-1"

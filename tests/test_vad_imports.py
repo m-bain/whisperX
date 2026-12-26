@@ -2,6 +2,8 @@ import subprocess
 import sys
 from textwrap import dedent
 
+import pytest
+
 
 def test_silero_does_not_load_pyannote_audio():
     """Use a fresh interpreter so other tests cannot preload either backend."""
@@ -23,10 +25,11 @@ def test_silero_does_not_load_pyannote_audio():
     subprocess.run([sys.executable, "-c", script], check=True)
 
 
-def test_pyannote_remains_the_default():
+def test_pyannote_remains_the_default_when_installed():
     from types import SimpleNamespace
     from unittest.mock import patch
 
+    pytest.importorskip("pyannote.audio")
     import whisperx
     from whisperx.vads import Pyannote
 
