@@ -149,6 +149,47 @@ def load_align_model(language_code: str, device: str, model_name: Optional[str] 
     return align_model, align_metadata
 
 
+_WORD_FINAL_PUNCTUATION = ".,!?;:…"
+
+
+def _retry_repeated_boundary(previous_words, text, chars, emission, tokens, blank_id, start, ratio):
+    """Retry a repeated boundary word if both crops selected the same speech."""
+    if not previous_words or ratio <= 0:
+        return chars
+
+    previous = previous_words[-1]
+    boundary = previous.get("end", start)
+    if not start <= previous.get("start", -1) < boundary:
+        return chars
+    first = text.partition("|")[0].rstrip(_WORD_FINAL_PUNCTUATION)
+    if not first or first != previous["word"].lower().rstrip(_WORD_FINAL_PUNCTUATION):
+        return chars
+
+    # Keep the original frame grid and reuse the model predictions.
+    offset = round((boundary - start) / ratio)
+    if chars[0].start >= offset or len(emission) - offset < len(tokens):
+        return chars
+    remaining = emission[offset:]
+    retry = get_trellis(remaining, tokens, blank_id)
+    path = backtrack(retry, remaining, tokens, blank_id)
+    if not path:
+        return chars
+
+    # A forced path through silence is not another utterance. Require
+    # acoustic support for a majority of the repeated word's characters.
+    candidate = merge_repeats(path, text)
+    supported = sum(
+        remaining[char.start, token] > remaining[char.start, blank_id]
+        for char, token in zip(candidate[:len(first)], tokens)
+    )
+    if supported * 2 <= len(first):
+        return chars
+    for char in candidate:
+        char.start += offset
+        char.end += offset
+    return candidate
+
+
 def align(
     transcript: Iterable[SingleSegment],
     model: torch.nn.Module,
@@ -227,6 +268,10 @@ def align(
             elif char_ in model_dictionary.keys():
                 clean_char.append(char_)
                 clean_cdx.append(cdx)
+            elif char_ in _WORD_FINAL_PUNCTUATION and (cdx + 1 == len(text) or text[cdx + 1].isspace()):
+                # A wildcard for silent word-final punctuation can consume
+                # the last speech frame before a rapid word transition.
+                continue
             elif char_ not in (" ", "|"):
                 # unknown char (digit, symbol, foreign script) — use wildcard
                 clean_char.append(char_)
@@ -335,6 +380,12 @@ def align(
 
         duration = t2 - t1
         ratio = duration * waveform_segment.size(0) / (trellis.size(0) - 1)
+
+        if aligned_segments and model_lang not in LANGUAGES_WITHOUT_SPACES:
+            char_segments = _retry_repeated_boundary(
+                aligned_segments[-1]["words"], text_clean, char_segments,
+                emission, tokens, blank_id, t1, ratio,
+            )
 
         # assign timestamps to aligned characters
         char_segments_arr = []

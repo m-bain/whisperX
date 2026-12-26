@@ -3,7 +3,9 @@
 import numpy as np
 import pandas as pd
 import torch
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+
+from nltk.tokenize import PunktSentenceTokenizer
 
 from whisperx.alignment import align
 from whisperx.utils import interpolate_nans
@@ -84,6 +86,31 @@ class TestAlignWithWildcards:
             interpolate_method=interpolate_method,
         )
         return result
+
+    def test_repeated_greeting_with_sentence_punctuation(self):
+        # One 20 ms frame per symbol at the boundary, with no acoustic
+        # frame for punctuation between the first "y" and the separator.
+        dictionary = dict(self.DICTIONARY, y=22)
+        peaks = {9: "h", 10: "e", 11: "y", 12: "|", 13: "h", 16: "e", 19: "y"}
+        logits = torch.full((25, len(dictionary)), -10.0)
+        logits[:, 0] = 0
+        for frame, symbol in peaks.items():
+            logits[frame, dictionary[symbol]] = 10
+
+        with patch("whisperx.alignment.nltk_load", return_value=PunktSentenceTokenizer()):
+            result = align(
+                [{"text": "Hey! Hey", "start": 0.0, "end": 0.5}],
+                _make_mock_model(logits, dictionary),
+                dict(self.METADATA, dictionary=dictionary),
+                torch.zeros(8000),
+                "cpu",
+                return_char_alignments=True,
+            )
+        words = result["word_segments"]
+        assert [word["word"] for word in words] == ["Hey!", "Hey"]
+        assert [word["start"] for word in words] == [0.18, 0.26]
+        assert words[0]["end"] == 0.24
+        assert result["segments"][0]["chars"][2]["start"] == 0.22
 
     def test_known_chars_get_timestamps(self):
         """Baseline: words with all known chars get timestamps."""
