@@ -1,4 +1,4 @@
-"""Check the end of the forced alignment without a model or audio files."""
+"""Check transcript boundaries without loading an acoustic model."""
 
 import pytest
 import torch
@@ -7,34 +7,32 @@ from whisperx import alignment
 
 
 @pytest.mark.parametrize("use_numba", [False, True] if alignment._HAS_NUMBA else [False])
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_backtrack_scores_trailing_blanks(monkeypatch, use_numba, dtype):
+@pytest.mark.parametrize("blank_id", [0, 2])
+def test_alignment_can_start_after_a_long_lead_in(monkeypatch, use_numba, blank_id):
     monkeypatch.setattr(alignment, "_HAS_NUMBA", use_numba)
-    # Columns: a, b, blank. Stopping at frame 1 scores 0.8 * 0.4, but then
-    # frame 4 must be blank (0.005) instead of the much stronger b (0.99).
-    emission = torch.tensor([
-        [0.80, 0.10, 0.10],
-        [0.10, 0.40, 0.50],
-        [0.20, 0.20, 0.60],
-        [0.20, 0.20, 0.60],
-        [0.005, 0.99, 0.005],
-        [0.05, 0.05, 0.90],
-    ], dtype=dtype).log()
-    tokens = [0, 1]
-    trellis = alignment.get_trellis(emission, tokens, blank_id=2)
-    path = alignment.backtrack(trellis, emission, tokens, blank_id=2)
+    a, b = [i for i in range(3) if i != blank_id]
+    # A weak early match precedes a much stronger one. A long lead-in of
+    # mostly blank frames should not decide which occurrence wins.
+    probs = torch.full((100, 3), 0.05)
+    probs[:, blank_id] = 0.90
+    for t, token, confidence in [(1, a, 0.4), (2, b, 0.4), (80, a, 0.9), (82, b, 0.9)]:
+        probs[t, token] = confidence
+        probs[t, blank_id] = 0.95 - confidence
+    emission = probs.log()
+    tokens = [a, b]
+    trellis = alignment.get_trellis(emission, tokens, blank_id)
+    path = alignment.backtrack(trellis, emission, tokens, blank_id)
 
-    # Interior blanks stay in the path. The trailing blank must not extend b.
-    assert [(p.token_index, p.time_index) for p in path] == [
-        (0, 0), (0, 1), (0, 2), (0, 3), (1, 4)
-    ]
-    assert path[-1].score == pytest.approx(0.99)
+    # Keep the interior blank but omit leading and trailing frames.
+    assert [(p.token_index, p.time_index) for p in path] == [(0, 80), (0, 81), (1, 82)]
+    assert path[-1].score == pytest.approx(0.9)
 
 
 @pytest.mark.parametrize("use_numba", [False, True] if alignment._HAS_NUMBA else [False])
-def test_backtrack_requires_a_complete_path(monkeypatch, use_numba):
+def test_alignment_can_end_before_untranscribed_speech(monkeypatch, use_numba):
     monkeypatch.setattr(alignment, "_HAS_NUMBA", use_numba)
-    # The last frame allows neither the requested label nor a blank.
+    # The last frame contains speech outside the transcript, not a blank.
     emission = torch.tensor([[0.90, 0.05, 0.05], [0.0, 1.0, 0.0]]).log()
     trellis = alignment.get_trellis(emission, [0], blank_id=2)
-    assert alignment.backtrack(trellis, emission, [0], blank_id=2) is None
+    path = alignment.backtrack(trellis, emission, [0], blank_id=2)
+    assert [(p.token_index, p.time_index) for p in path] == [(0, 0)]
