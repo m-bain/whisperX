@@ -88,6 +88,8 @@ def test_silero_vad_runs_without_pyannote():
 def test_load_model_uses_silero_without_pyannote(vad_kwargs):
     _run_without_pyannote(
         f"""
+        import gc
+        import weakref
         from unittest import mock
         import whisperx.asr as asr
         from whisperx.vads import Silero
@@ -100,6 +102,12 @@ def test_load_model_uses_silero_without_pyannote(vad_kwargs):
             pipe = asr.load_model("tiny", device="cpu", compute_type="float32",
                                   language="en", model=fake_model, **{vad_kwargs!r})
         assert isinstance(pipe.vad_model, Silero)
+
+        # A cached import error must not retain the model through its traceback.
+        ref = weakref.ref(fake_model)
+        del pipe, fake_model
+        gc.collect()
+        assert ref() is None
         """
     )
 

@@ -1,12 +1,5 @@
 import numpy as np
 import pandas as pd
-try:
-    from pyannote.audio import Pipeline
-
-    _PYANNOTE_IMPORT_ERROR = None
-except (ImportError, OSError) as e:  # optional on some platforms (e.g. Linux aarch64)
-    Pipeline = None
-    _PYANNOTE_IMPORT_ERROR = e
 from typing import Optional, Union, List, Tuple
 import torch
 
@@ -102,11 +95,13 @@ class DiarizationPipeline:
         device: Optional[Union[str, torch.device]] = "cpu",
         cache_dir=None,
     ):
-        if Pipeline is None:
+        try:
+            from pyannote.audio import Pipeline
+        except (ImportError, OSError) as e:
             raise ImportError(
                 "Speaker diarization requires pyannote-audio, which is not available "
-                f"on this installation ({_PYANNOTE_IMPORT_ERROR!r})."
-            ) from _PYANNOTE_IMPORT_ERROR
+                f"on this installation ({e!r})."
+            ) from e
         if isinstance(device, str):
             device = torch.device(device)
         model_config = model_name or "pyannote/speaker-diarization-community-1"

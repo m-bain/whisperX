@@ -12,9 +12,9 @@ from faster_whisper.transcribe import TranscriptionOptions, get_ctranslate2_stor
 from transformers import Pipeline
 from transformers.pipelines.pt_utils import PipelineIterator
 
+from whisperx import vads
 from whisperx.audio import N_SAMPLES, SAMPLE_RATE, load_audio, log_mel_spectrogram
 from whisperx.schema import SingleSegment, TranscriptionResult, ProgressCallback
-from whisperx.vads import Vad, Silero, Pyannote, PYANNOTE_IMPORT_ERROR
 from whisperx.device_utils import get_default_device, get_device_type
 from whisperx.log_utils import get_logger
 
@@ -298,17 +298,17 @@ class FasterWhisperPipeline(Pipeline):
 
         # Pre-process audio and merge chunks as defined by the respective VAD child class 
         # In case vad_model is manually assigned (see 'load_model') follow the functionality of pyannote toolkit
-        if issubclass(type(self.vad_model), Vad):
+        if issubclass(type(self.vad_model), vads.Vad):
             waveform = self.vad_model.preprocess_audio(audio)
             merge_chunks =  self.vad_model.merge_chunks
         else:
-            if Pyannote is None:
+            if vads.Pyannote is None:
                 raise ImportError(
                     "A custom vad_model that is not a whisperx Vad requires pyannote-audio "
-                    f"for pre/post-processing, which is not available ({PYANNOTE_IMPORT_ERROR!r})."
-                ) from PYANNOTE_IMPORT_ERROR
-            waveform = Pyannote.preprocess_audio(audio)
-            merge_chunks = Pyannote.merge_chunks
+                    f"for pre/post-processing, which is not available ({vads.PYANNOTE_IMPORT_ERROR!r})."
+                ) from vads.PYANNOTE_IMPORT_ERROR
+            waveform = vads.Pyannote.preprocess_audio(audio)
+            merge_chunks = vads.Pyannote.merge_chunks
 
         vad_segments = self.vad_model({"waveform": waveform, "sample_rate": SAMPLE_RATE})
         vad_segments = merge_chunks(
@@ -483,7 +483,7 @@ def load_model(
     compute_type="default",
     asr_options: Optional[dict] = None,
     language: Optional[str] = None,
-    vad_model: Optional[Vad]= None,
+    vad_model: Optional[vads.Vad]= None,
     vad_method: Optional[str] = "pyannote",
     vad_options: Optional[dict] = None,
     model: Optional[WhisperModel] = None,
@@ -593,20 +593,20 @@ def load_model(
         print("Use manually assigned vad_model. vad_method is ignored.")
         vad_model = vad_model
     else:
-        if vad_method == "pyannote" and Pyannote is None:
+        if vad_method == "pyannote" and vads.Pyannote is None:
             logger.warning(
-                f"Pyannote VAD is not available ({PYANNOTE_IMPORT_ERROR!r}); "
+                f"Pyannote VAD is not available ({vads.PYANNOTE_IMPORT_ERROR!r}); "
                 "falling back to Silero VAD."
             )
             vad_method = "silero"
         if vad_method == "silero":
-            vad_model = Silero(**default_vad_options)
+            vad_model = vads.Silero(**default_vad_options)
         elif vad_method == "pyannote":
             if get_device_type(device) in ("cuda", "npu"):
                 device_vad = f'{get_device_type(device)}:{device_index}'
             else:
                 device_vad = device
-            vad_model = Pyannote(torch.device(device_vad), token=None, **default_vad_options)
+            vad_model = vads.Pyannote(torch.device(device_vad), token=None, **default_vad_options)
         else:
             raise ValueError(f"Invalid vad_method: {vad_method}")
 
