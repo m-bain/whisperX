@@ -486,8 +486,9 @@ if _HAS_NUMBA:
         # The extra dim for tokens represents <SoS> (start-of-sentence)
         # The extra dim for time axis is for simplification of the code.
         trellis = np.empty((num_frame + 1, num_tokens + 1), dtype=np.float32)
-        trellis[0, 0] = 0.0
-        trellis[1:, 0] = np.cumsum(emission[:, blank_id])
+        # The transcript can start anywhere, just as backtracking allows
+        # it to end anywhere in the segment.
+        trellis[:, 0] = 0.0
         trellis[0, -num_tokens:] = -np.inf
         trellis[-num_tokens:, 0] = np.inf
 
@@ -556,8 +557,8 @@ def get_trellis(emission, tokens, blank_id=0):
     num_frame = emission.size(0)
     num_tokens = len(tokens)
     trellis = torch.empty((num_frame + 1, num_tokens + 1))
-    trellis[0, 0] = 0
-    trellis[1:, 0] = torch.cumsum(emission[:, blank_id], 0)
+    # Leave leading frames outside the transcript unscored, like trailing frames.
+    trellis[:, 0] = 0.0
     trellis[0, -num_tokens:] = -float("inf")
     trellis[-num_tokens:, 0] = float("inf")
 
