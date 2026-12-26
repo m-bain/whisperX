@@ -510,15 +510,14 @@ if _HAS_NUMBA:
         # Similarly, when referring to token index `J` in trellis,
         # the corresponding index in transcript is `J-1`.
         j = trellis.shape[1] - 1
-        t_start = np.argmax(trellis[:, j])
+        t_start = trellis.shape[0] - 1
 
         path_tok = np.empty(t_start, dtype=np.int64)
         path_time = np.empty(t_start, dtype=np.int64)
         path_score = np.empty(t_start, dtype=np.float32)
         n = 0
         ok = False
-        t = t_start
-        while t > 0:
+        for t in range(t_start, 0, -1):
             # 1. Figure out if the current position was stay or change
             # Score for token staying the same from time frame J-1 to T.
             stayed = trellis[t - 1, j] + emission[t - 1, blank_id]
@@ -526,6 +525,9 @@ if _HAS_NUMBA:
             changed = trellis[t - 1, j - 1] + emission[t - 1, tokens[j - 1]]
             if changed > stayed:
                 lbl = tokens[j - 1]
+            elif n == 0:
+                # Score the full path but omit trailing blanks from the last character.
+                continue
             else:
                 lbl = blank_id
             # 2. Store the path with frame-wise probability.
@@ -541,7 +543,6 @@ if _HAS_NUMBA:
                 if j == 0:
                     ok = True
                     break
-            t -= 1
         return path_tok[:n][::-1].copy(), path_time[:n][::-1].copy(), path_score[:n][::-1].copy(), ok
 
 
@@ -572,6 +573,10 @@ def get_trellis(emission, tokens, blank_id=0):
 
 
 def backtrack(trellis, emission, tokens, blank_id=0):
+    # A finite prefix can still have no valid continuation to the last frame.
+    if not np.isfinite(trellis[-1, -1].item()):
+        return None
+
     if _HAS_NUMBA:
         trellis_np = trellis.numpy() if torch.is_tensor(trellis) else trellis
         emission_np = (
@@ -589,7 +594,11 @@ def backtrack(trellis, emission, tokens, blank_id=0):
 
     # Fallback: Native PyTorch (when Numba is not installed)
     j = trellis.size(1) - 1
-    t_start = torch.argmax(trellis[:, j]).item()
+    # Backtracking from the final frame skips trailing blanks until
+    # the last transition that strictly beat staying on the final token.
+    stayed = trellis[:-1, j] + emission[:, blank_id]
+    changed = trellis[:-1, j - 1] + emission[:, tokens[j - 1]]
+    t_start = (changed > stayed).nonzero()[-1].item() + 1
 
     path = []
     for t in range(t_start, 0, -1):
