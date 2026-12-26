@@ -227,6 +227,10 @@ def align(
             elif char_ in model_dictionary.keys():
                 clean_char.append(char_)
                 clean_cdx.append(cdx)
+            elif char_ in ".,!?;:…" and (cdx + 1 == len(text) or text[cdx + 1].isspace()):
+                # A wildcard for silent word-final punctuation can consume
+                # the last speech frame before a rapid word transition.
+                continue
             elif char_ not in (" ", "|"):
                 # unknown char (digit, symbol, foreign script) — use wildcard
                 clean_char.append(char_)
