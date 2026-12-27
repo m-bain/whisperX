@@ -4,6 +4,7 @@ C. Max Bain
 """
 from dataclasses import dataclass
 from typing import Iterable, Optional, Union, List
+import unicodedata
 
 import numpy as np
 import pandas as pd
@@ -205,6 +206,18 @@ def align(
         num_leading = len(segment["text"]) - len(segment["text"].lstrip())
         num_trailing = len(segment["text"]) - len(segment["text"].rstrip())
         text = segment["text"]
+        end_pos = len(text) - num_trailing - 1
+
+        # Identify trailing out-of-vocabulary Unicode punctuation at segment end.
+        # Skipping it prevents the final character from bridging across omitted
+        # trailing speech or silence to satisfy a silent punctuation token.
+        trailing_punct_start = end_pos + 1
+        while (
+            trailing_punct_start > num_leading
+            and unicodedata.category(text[trailing_punct_start - 1]).startswith("P")
+            and text[trailing_punct_start - 1].lower() not in model_dictionary
+        ):
+            trailing_punct_start -= 1
 
         # split into words
         if model_lang not in LANGUAGES_WITHOUT_SPACES:
@@ -212,25 +225,49 @@ def align(
         else:
             per_word = text
 
-        clean_char, clean_cdx = [], []
+        clean_char: list[str] = []
+        clean_cdx: list[int] = []
+        allow_self_loop: list[bool] = []
         for cdx, char in enumerate(text):
+            # ignore whitespace at beginning and end of transcript
+            if cdx < num_leading or cdx > end_pos:
+                continue
+
             char_ = char.lower()
             # wav2vec2 models use "|" character to represent spaces
             if model_lang not in LANGUAGES_WITHOUT_SPACES:
                 char_ = char_.replace(" ", "|")
 
-            # ignore whitespace at beginning and end of transcript
-            if cdx < num_leading:
-                pass
-            elif cdx > len(text) - num_trailing - 1:
-                pass
-            elif char_ in model_dictionary.keys():
+            if char_ in model_dictionary.keys():
                 clean_char.append(char_)
                 clean_cdx.append(cdx)
+                allow_self_loop.append(True)
             elif char_ not in (" ", "|"):
-                # unknown char (digit, symbol, foreign script) — use wildcard
-                clean_char.append(char_)
-                clean_cdx.append(cdx)
+                # Handle Unicode lowercase expansion (e.g., Turkish "İ".lower() == "i\u0307")
+                # while keeping a strict 1-token-per-entry invariant linked to original cdx.
+                for sub in char_:
+                    if sub in model_dictionary.keys():
+                        clean_char.append(sub)
+                        clean_cdx.append(cdx)
+                        allow_self_loop.append(True)
+                    elif sub in (" ", "|"):
+                        continue
+                    elif unicodedata.category(sub).startswith("M"):
+                        # Skip unmodeled combining marks produced by lowercase expansion.
+                        continue
+                    elif unicodedata.category(sub).startswith("P"):
+                        if cdx >= trailing_punct_start:
+                            continue
+                        # Mid-segment OOV punctuation wildcard: restrict to 1 frame
+                        # (no self-loop) so it cannot absorb omitted speech spans.
+                        clean_char.append(sub)
+                        clean_cdx.append(cdx)
+                        allow_self_loop.append(False)
+                    else:
+                        # unknown char (digit, symbol, foreign script) — full wildcard
+                        clean_char.append(sub)
+                        clean_cdx.append(cdx)
+                        allow_self_loop.append(True)
 
         clean_wdx = list(range(len(per_word)))
 
@@ -240,7 +277,8 @@ def align(
             "clean_char": clean_char,
             "clean_cdx": clean_cdx,
             "clean_wdx": clean_wdx,
-            "sentence_spans": sentence_spans
+            "sentence_spans": sentence_spans,
+            "allow_self_loop": allow_self_loop,
         }
 
     aligned_segments: List[SingleAlignedSegment] = []
@@ -278,8 +316,7 @@ def align(
             aligned_segments.append(aligned_seg)
             continue
 
-        text_clean = "".join(segment_data[sdx]["clean_char"])
-
+        clean_chars = segment_data[sdx]["clean_char"]
         f1 = int(t1 * SAMPLE_RATE)
         f2 = int(t2 * SAMPLE_RATE)
 
@@ -311,7 +348,8 @@ def align(
                 blank_id = code
 
         # Build tokens, mapping unknown chars to a wildcard column
-        has_wildcard = any(c not in model_dictionary for c in text_clean)
+        has_wildcard = any(c not in model_dictionary for c in clean_chars)
+        wildcard_id: Optional[int] = None
         if has_wildcard:
             # Extend emission with a wildcard column: max non-blank score per frame
             non_blank_mask = torch.ones(emission.size(1), dtype=torch.bool)
@@ -319,33 +357,46 @@ def align(
             wildcard_col = emission[:, non_blank_mask].max(dim=1).values
             emission = torch.cat([emission, wildcard_col.unsqueeze(1)], dim=1)
             wildcard_id = emission.size(1) - 1
-            tokens = [model_dictionary.get(c, wildcard_id) for c in text_clean]
+            tokens = [model_dictionary.get(c, wildcard_id) for c in clean_chars]
         else:
-            tokens = [model_dictionary[c] for c in text_clean]
+            tokens = [model_dictionary[c] for c in clean_chars]
 
-        trellis = get_trellis(emission, tokens, blank_id)
-        path = backtrack(trellis, emission, tokens, blank_id)
+        allow_self_loop = segment_data[sdx]["allow_self_loop"]
+        char_segments = canonical_ctc_align(
+            emission,
+            tokens,
+            clean_chars,
+            blank_id=blank_id,
+            allow_self_loop=allow_self_loop,
+            char_labels=clean_chars,
+            wildcard_id=wildcard_id,
+        )
 
-        if path is None:
+        if char_segments is None:
             logger.warning(f'Failed to align segment ("{segment["text"]}"): backtrack failed, resorting to original')
             aligned_segments.append(aligned_seg)
             continue
 
-        char_segments = merge_repeats(path, text_clean)
-
+        num_frames = emission.size(0)
         duration = t2 - t1
-        ratio = duration * waveform_segment.size(0) / (trellis.size(0) - 1)
+        ratio = duration * waveform_segment.size(0) / num_frames
 
-        # assign timestamps to aligned characters
+        # assign timestamps to aligned characters (group multi-token Unicode expansions by cdx)
+        cdx_to_segs: dict[int, list[Segment]] = {}
+        for i, c in enumerate(segment_data[sdx]["clean_cdx"]):
+            cdx_to_segs.setdefault(c, []).append(char_segments[i])
         char_segments_arr = []
         word_idx = 0
         for cdx, char in enumerate(text):
             start, end, score = None, None, None
-            if cdx in segment_data[sdx]["clean_cdx"]:
-                char_seg = char_segments[segment_data[sdx]["clean_cdx"].index(cdx)]
-                start = round(char_seg.start * ratio + t1, 3)
-                end = round(char_seg.end * ratio + t1, 3)
-                score = round(char_seg.score, 3)
+            frame_start, frame_end = None, None
+            if cdx in cdx_to_segs:
+                segs_for_cdx = cdx_to_segs[cdx]
+                frame_start = min(s.start for s in segs_for_cdx)
+                frame_end = max(s.end for s in segs_for_cdx)
+                start = round(frame_start * ratio + t1, 3)
+                end = round(frame_end * ratio + t1, 3)
+                score = round(sum(s.score for s in segs_for_cdx) / len(segs_for_cdx), 3)
 
             char_segments_arr.append(
                 {
@@ -353,6 +404,8 @@ def align(
                     "start": start,
                     "end": end,
                     "score": score,
+                    "frame_start": frame_start,
+                    "frame_end": frame_end,
                     "word-idx": word_idx,
                 }
             )
@@ -365,6 +418,37 @@ def align(
 
         char_segments_arr = pd.DataFrame(char_segments_arr)
 
+        # Compute utterance-local adaptive midpoint cap from internal char transitions
+        # (zero hardcoded millisecond constants; prevents stretching across long pauses)
+        # and collect per-word token frame bounds in a single groupby pass.
+        internal_gaps = []
+        word_frame_bounds: dict[int, tuple[int, int]] = {}
+        for w_id, wdf in char_segments_arr.groupby("word-idx", sort=True):
+            aligned_w = wdf[wdf["frame_start"].notna() & (wdf["char"] != " ")]
+            if len(aligned_w) == 0:
+                continue
+            fs = aligned_w["frame_start"].to_numpy(dtype=np.int64)
+            fe = aligned_w["frame_end"].to_numpy(dtype=np.int64)
+            word_frame_bounds[int(w_id)] = (int(fs.min()), int(fe.max()))
+            if len(fs) >= 2:
+                gaps = fs[1:] - fe[:-1]
+                internal_gaps.extend(gaps[gaps >= 0].tolist())
+        gap_cap = max(1.0, float(np.percentile(internal_gaps, 90)) + 1.0) if internal_gaps else 1.0
+
+        # Allocate inter-word blank gaps symmetrically up to gap_cap per side
+        ordered_wids = sorted(word_frame_bounds.keys())
+        word_adj_times: dict[int, tuple[float, float]] = {}
+        for pos, w_id in enumerate(ordered_wids):
+            f_s, f_e = word_frame_bounds[w_id]
+            prev_fe = word_frame_bounds[ordered_wids[pos - 1]][1] if pos > 0 else 0
+            nxt_fs = word_frame_bounds[ordered_wids[pos + 1]][0] if pos + 1 < len(ordered_wids) else num_frames
+            d_left = min(max(0, f_s - prev_fe) / 2.0, gap_cap)
+            d_right = min(max(0, nxt_fs - f_e) / 2.0, gap_cap)
+            word_adj_times[w_id] = (
+                round((f_s - d_left) * ratio + t1, 3),
+                round((f_e + d_right) * ratio + t1, 3),
+            )
+
         aligned_subsegments = []
         # assign sentence_idx to each character index
         char_segments_arr["sentence-idx"] = None
@@ -373,9 +457,6 @@ def align(
             char_segments_arr.loc[(char_segments_arr.index >= sstart) & (char_segments_arr.index <= send), "sentence-idx"] = sdx2
 
             sentence_text = text[sstart:send]
-            sentence_start = curr_chars["start"].min()
-            end_chars = curr_chars[curr_chars["char"] != ' ']
-            sentence_end = end_chars["end"].max()
             sentence_words = []
 
             for word_idx in curr_chars["word-idx"].unique():
@@ -387,17 +468,19 @@ def align(
                 # dont use space character for alignment
                 word_chars = word_chars[word_chars["char"] != " "]
 
-                word_start = word_chars["start"].min()
-                word_end = word_chars["end"].max()
                 word_score = round(word_chars["score"].mean(), 3)
-
-                # -1 indicates unalignable
                 word_segment = {"word": word_text}
 
-                if not np.isnan(word_start):
-                    word_segment["start"] = word_start
-                if not np.isnan(word_end):
-                    word_segment["end"] = word_end
+                w_id_int = int(word_idx)
+                if w_id_int in word_adj_times:
+                    word_segment["start"], word_segment["end"] = word_adj_times[w_id_int]
+                else:
+                    word_start = word_chars["start"].min()
+                    word_end = word_chars["end"].max()
+                    if not np.isnan(word_start):
+                        word_segment["start"] = word_start
+                    if not np.isnan(word_end):
+                        word_segment["end"] = word_end
                 if not np.isnan(word_score):
                     word_segment["score"] = word_score
 
@@ -415,6 +498,12 @@ def align(
                             w["start"] = _starts.iloc[i]
                         if "end" not in w and pd.notna(_ends.iloc[i]):
                             w["end"] = _ends.iloc[i]
+
+            aligned_sw_starts = [w["start"] for w in sentence_words if "start" in w]
+            aligned_sw_ends = [w["end"] for w in sentence_words if "end" in w]
+            sentence_start = min(aligned_sw_starts) if aligned_sw_starts else curr_chars["start"].min()
+            end_chars = curr_chars[curr_chars["char"] != ' ']
+            sentence_end = max(aligned_sw_ends) if aligned_sw_ends else end_chars["end"].max()
 
             subsegment = {
                 "text": sentence_text,
@@ -468,6 +557,205 @@ class Point:
     token_index: int
     time_index: int
     score: float
+
+
+if _HAS_NUMBA:
+    @_safe_njit()
+    def _canonical_ctc_viterbi_core(emission, state_tok, self_loop_ok, can_skip, blank_id):
+        """Rolling float32 canonical 2L+1 CTC Viterbi with compact uint8 backpointers.
+
+        Backpointer codes: 0 = stay (s), 1 = advance (s-1), 2 = skip blank (s-2).
+        """
+        num_frame = emission.shape[0]
+        num_states = state_tok.shape[0]
+        neg_inf = np.float32(-1e30)
+
+        prev = np.full(num_states, neg_inf, dtype=np.float32)
+        curr = np.empty(num_states, dtype=np.float32)
+        bp = np.zeros((num_frame, num_states), dtype=np.uint8)
+
+        prev[0] = emission[0, blank_id]
+        if num_states > 1:
+            prev[1] = emission[0, state_tok[1]]
+
+        for t in range(1, num_frame):
+            for s in range(num_states):
+                best = neg_inf
+                choice = np.uint8(0)
+                if self_loop_ok[s]:
+                    best = prev[s]
+                    choice = np.uint8(0)
+                if s >= 1:
+                    adv = prev[s - 1]
+                    if adv > best:
+                        best = adv
+                        choice = np.uint8(1)
+                if s >= 2 and can_skip[s]:
+                    skp = prev[s - 2]
+                    if skp > best:
+                        best = skp
+                        choice = np.uint8(2)
+                curr[s] = best + emission[t, state_tok[s]]
+                bp[t, s] = choice
+            # Swap rolling buffers without allocation
+            tmp = prev
+            prev = curr
+            curr = tmp
+
+        end_state = num_states - 1
+        if prev[num_states - 2] > prev[num_states - 1]:
+            end_state = num_states - 2
+        if prev[end_state] <= np.float32(-5e29):
+            return np.empty(0, dtype=np.int64), False
+
+        path_s = np.empty(num_frame, dtype=np.int64)
+        s = end_state
+        for t in range(num_frame - 1, -1, -1):
+            path_s[t] = s
+            if t > 0:
+                s -= int(bp[t, s])
+        return path_s, True
+
+
+def _canonical_ctc_viterbi_numpy(
+    emission_np: np.ndarray,
+    state_tok: np.ndarray,
+    self_loop_ok: np.ndarray,
+    can_skip: np.ndarray,
+    blank_id: int,
+) -> Optional[np.ndarray]:
+    """Vectorized float32 rolling-buffer fallback matching the Numba core exactly."""
+    num_frame = emission_np.shape[0]
+    num_states = state_tok.shape[0]
+    neg_inf = np.float32(-1e30)
+
+    prev = np.full(num_states, neg_inf, dtype=np.float32)
+    curr = np.empty(num_states, dtype=np.float32)
+    bp = np.zeros((num_frame, num_states), dtype=np.uint8)
+
+    prev[0] = emission_np[0, blank_id]
+    if num_states > 1:
+        prev[1] = emission_np[0, state_tok[1]]
+
+    idx_skip = np.nonzero(can_skip)[0]
+    idx_no_stay = np.nonzero(~self_loop_ok)[0]
+    has_no_stay = idx_no_stay.size > 0
+    has_skip = idx_skip.size > 0
+
+    for t in range(1, num_frame):
+        np.copyto(curr, prev)
+        if has_no_stay:
+            curr[idx_no_stay] = neg_inf
+        bp_t = bp[t]
+        # Candidate 1: advance s-1 -> s
+        adv = prev[:-1]
+        m1 = adv > curr[1:]
+        curr[1:][m1] = adv[m1]
+        bp_t[1:][m1] = 1
+        # Candidate 2: skip blank s-2 -> s (odd states permitted by can_skip)
+        if has_skip:
+            skp = prev[idx_skip - 2]
+            m2 = skp > curr[idx_skip]
+            sel = idx_skip[m2]
+            curr[sel] = skp[m2]
+            bp_t[sel] = 2
+        curr += emission_np[t, state_tok]
+        prev, curr = curr, prev
+
+    end_state = num_states - 1
+    if prev[num_states - 2] > prev[num_states - 1]:
+        end_state = num_states - 2
+    if prev[end_state] <= np.float32(-5e29):
+        return None
+
+    path_s = np.empty(num_frame, dtype=np.int64)
+    s = end_state
+    for t in range(num_frame - 1, -1, -1):
+        path_s[t] = s
+        if t > 0:
+            s -= int(bp[t, s])
+    return path_s
+
+
+def canonical_ctc_align(
+    emission: torch.Tensor,
+    tokens: list[int],
+    transcript: Union[str, list[str]],
+    blank_id: int = 0,
+    allow_self_loop: Optional[list[bool]] = None,
+    char_labels: Optional[list[str]] = None,
+    wildcard_id: Optional[int] = None,
+) -> Optional[list["Segment"]]:
+    """Align tokens using canonical 2L+1 CTC Viterbi forced alignment (Graves 2006).
+
+    Uses rolling float32 DP score buffers (O(L) memory) and compact uint8
+    backpointers (1 byte/cell). When char_labels is provided, repeated-label
+    blank constraints use original character identity for wildcard tokens
+    (or all tokens when wildcard_id is None) so distinct unknown characters
+    sharing the wildcard column can skip the intervening blank without
+    relaxing the blank constraint on aliased in-vocabulary token IDs.
+    Returns one Segment per token spanning strictly its non-blank token-state
+    frames, or None if no valid alignment exists.
+    """
+    num_tokens = len(tokens)
+    num_frame = emission.size(0)
+    if num_tokens == 0 or num_frame < num_tokens:
+        return None
+    if allow_self_loop is not None and len(allow_self_loop) != num_tokens:
+        raise ValueError(
+            f"allow_self_loop length ({len(allow_self_loop)}) must match tokens length ({num_tokens})"
+        )
+    if char_labels is not None and len(char_labels) != num_tokens:
+        raise ValueError(
+            f"char_labels length ({len(char_labels)}) must match tokens length ({num_tokens})"
+        )
+
+    num_states = 2 * num_tokens + 1
+    em_np = emission.detach().cpu().to(torch.float32).numpy()
+    tokens_np = np.asarray(tokens, dtype=np.int64)
+
+    state_tok = np.empty(num_states, dtype=np.int64)
+    state_tok[0::2] = blank_id
+    state_tok[1::2] = tokens_np
+
+    self_loop_ok = np.ones(num_states, dtype=np.bool_)
+    if allow_self_loop is not None:
+        for k, ok in enumerate(allow_self_loop):
+            if not ok:
+                self_loop_ok[2 * k + 1] = False
+
+    can_skip = np.zeros(num_states, dtype=np.bool_)
+    for k in range(1, num_tokens):
+        if tokens_np[k] != tokens_np[k - 1]:
+            can_skip[2 * k + 1] = True
+        elif char_labels is not None and (wildcard_id is None or tokens_np[k] == wildcard_id):
+            can_skip[2 * k + 1] = char_labels[k] != char_labels[k - 1]
+
+    if _HAS_NUMBA:
+        path_s, ok = _canonical_ctc_viterbi_core(em_np, state_tok, self_loop_ok, can_skip, blank_id)
+        if not ok:
+            return None
+    else:
+        path_s = _canonical_ctc_viterbi_numpy(em_np, state_tok, self_loop_ok, can_skip, blank_id)
+        if path_s is None:
+            return None
+
+    segments: list[Optional[Segment]] = [None] * num_tokens
+    i = 0
+    while i < num_frame:
+        st = int(path_s[i])
+        j = i + 1
+        while j < num_frame and path_s[j] == st:
+            j += 1
+        if st % 2 == 1:
+            k = (st - 1) // 2
+            score = float(np.mean(np.exp(em_np[i:j, tokens_np[k]])))
+            segments[k] = Segment(transcript[k], i, j, score)
+        i = j
+
+    if any(seg is None for seg in segments):
+        return None
+    return segments  # type: ignore[return-value]
 
 
 # get_trellis/backtrack below are JIT-compiled with numba when available: the DP

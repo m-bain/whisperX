@@ -43,10 +43,11 @@ class SegmentData(TypedDict):
     Temporary processing data used during alignment.
     Contains cleaned and preprocessed data for each segment.
     """
-    clean_char: List[str]  # Cleaned characters that exist in model dictionary
-    clean_cdx: List[int]   # Original indices of cleaned characters
-    clean_wdx: List[int]   # Indices of words containing valid characters
+    clean_char: List[str]        # Cleaned 1-token-per-entry symbols for alignment
+    clean_cdx: List[int]         # Original character index in segment text for each token
+    clean_wdx: List[int]         # Indices of words containing valid characters
     sentence_spans: List[Tuple[int, int]]  # Start and end indices of sentences
+    allow_self_loop: List[bool]  # Per-token flag restricting mid-segment OOV punctuation wildcards
 
 
 class SingleAlignedSegment(TypedDict):
