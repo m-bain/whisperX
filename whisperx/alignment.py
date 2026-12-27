@@ -105,6 +105,7 @@ DEFAULT_ALIGN_MODELS_HF = {
     "tl": "Khalsuu/filipino-wav2vec2-l-xls-r-300m-official",
     "sv": "KBLab/wav2vec2-large-voxrex-swedish",
     "id": "cahya/wav2vec2-large-xlsr-indonesian",
+    "sw": "eddiegulay/wav2vec2-large-xlsr-mvc-swahili",
 }
 
 

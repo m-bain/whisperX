@@ -2,12 +2,24 @@
 
 ## Other Languages
 
-For non-english ASR, it is best to use the `large` whisper model. Alignment models are automatically picked by the chosen language from the default [lists](https://github.com/m-bain/whisperX/blob/main/whisperx/alignment.py#L18).
+For non-English ASR, we recommend the `large` Whisper model. WhisperX selects an alignment model for the chosen language from [the default models](whisperx/alignment.py).
 
-Currently support default models tested for {en, fr, de, es, it, ja, zh, nl}
+If your language has no default, use `--align_model` to try a language-specific wav2vec2 model from the [Hugging Face Hub](https://huggingface.co/models).
 
+### Swahili
 
-If the detected language is not in this list, you need to find a phoneme-based ASR model from [huggingface model hub](https://huggingface.co/models) and test it on your data.
+    whisperx --model large --language sw path/to/swahili.wav
+
+WhisperX uses [a wav2vec2 model fine-tuned on Swahili](https://huggingface.co/eddiegulay/wav2vec2-large-xlsr-mvc-swahili) for word-level timestamps. If timestamps drift on a quiet recording, try normalizing the audio before alignment. In the [Python example](README.md#python-usage-), replace step 2 with the following code.
+
+```python
+from transformers import Wav2Vec2FeatureExtractor
+
+model_a, metadata = whisperx.load_align_model(language_code="sw", device=device)
+extractor = Wav2Vec2FeatureExtractor.from_pretrained(model_a.name_or_path)
+normalized = extractor(audio, sampling_rate=16000, return_tensors="np").input_values[0]
+result = whisperx.align(result["segments"], model_a, metadata, normalized, device)
+```
 
 ### French
     whisperx --model large --language fr examples/sample_fr_01.wav
