@@ -386,10 +386,10 @@ def align(
         for i, c in enumerate(segment_data[sdx]["clean_cdx"]):
             cdx_to_segs.setdefault(c, []).append(char_segments[i])
         char_segments_arr = []
+        word_frames: dict[int, list[tuple[int, int]]] = {}
         word_idx = 0
         for cdx, char in enumerate(text):
             start, end, score = None, None, None
-            frame_start, frame_end = None, None
             if cdx in cdx_to_segs:
                 segs_for_cdx = cdx_to_segs[cdx]
                 frame_start = min(s.start for s in segs_for_cdx)
@@ -397,6 +397,8 @@ def align(
                 start = round(frame_start * ratio + t1, 3)
                 end = round(frame_end * ratio + t1, 3)
                 score = round(sum(s.score for s in segs_for_cdx) / len(segs_for_cdx), 3)
+                if char != " ":
+                    word_frames.setdefault(word_idx, []).append((frame_start, frame_end))
 
             char_segments_arr.append(
                 {
@@ -404,8 +406,6 @@ def align(
                     "start": start,
                     "end": end,
                     "score": score,
-                    "frame_start": frame_start,
-                    "frame_end": frame_end,
                     "word-idx": word_idx,
                 }
             )
@@ -420,23 +420,19 @@ def align(
 
         # Compute utterance-local adaptive midpoint cap from internal char transitions
         # (zero hardcoded millisecond constants; prevents stretching across long pauses)
-        # and collect per-word token frame bounds in a single groupby pass.
-        internal_gaps = []
+        # and collect per-word token frame bounds without pandas groupby overhead.
+        internal_gaps: list[int] = []
         word_frame_bounds: dict[int, tuple[int, int]] = {}
-        for w_id, wdf in char_segments_arr.groupby("word-idx", sort=True):
-            aligned_w = wdf[wdf["frame_start"].notna() & (wdf["char"] != " ")]
-            if len(aligned_w) == 0:
-                continue
-            fs = aligned_w["frame_start"].to_numpy(dtype=np.int64)
-            fe = aligned_w["frame_end"].to_numpy(dtype=np.int64)
-            word_frame_bounds[int(w_id)] = (int(fs.min()), int(fe.max()))
-            if len(fs) >= 2:
-                gaps = fs[1:] - fe[:-1]
-                internal_gaps.extend(gaps[gaps >= 0].tolist())
+        for w_id, spans in word_frames.items():
+            word_frame_bounds[w_id] = (min(s for s, _ in spans), max(e for _, e in spans))
+            for idx in range(1, len(spans)):
+                gap = spans[idx][0] - spans[idx - 1][1]
+                if gap >= 0:
+                    internal_gaps.append(gap)
         gap_cap = max(1.0, float(np.percentile(internal_gaps, 90)) + 1.0) if internal_gaps else 1.0
 
         # Allocate inter-word blank gaps symmetrically up to gap_cap per side
-        ordered_wids = sorted(word_frame_bounds.keys())
+        ordered_wids = list(word_frame_bounds.keys())
         word_adj_times: dict[int, tuple[float, float]] = {}
         for pos, w_id in enumerate(ordered_wids):
             f_s, f_e = word_frame_bounds[w_id]
