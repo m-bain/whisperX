@@ -260,28 +260,31 @@ class SubtitlesWriter(ResultWriter):
             return
 
         def iterate_subtitles():
+            separator = "" if result["language"] in LANGUAGES_WITHOUT_SPACES else " "
             line_len = 0
             line_count = 1
             # the next subtitle to yield (a list of word timings with whitespace)
             subtitle: list[dict] = []
             times: list[tuple] = []
-            last = result["segments"][0]["start"]
+            last_end = result["segments"][0]["start"]
             for segment in result["segments"]:
                 for i, original_timing in enumerate(segment["words"]):
                     timing = original_timing.copy()
-                    long_pause = not preserve_segments
-                    if "start" in timing:
-                        long_pause = long_pause and timing["start"] - last > 3.0
-                    else:
-                        long_pause = False
-                    has_room = line_len + len(timing["word"]) <= max_line_width
+                    long_pause = (
+                        not preserve_segments
+                        and "start" in timing
+                        and timing["start"] - last_end > 3.0
+                    )
+                    word = timing["word"].strip()
+                    has_room = line_len + len(separator) + len(word) <= max_line_width
                     seg_break = i == 0 and len(subtitle) > 0 and preserve_segments
                     if line_len > 0 and has_room and not long_pause and not seg_break:
-                        # line continuation
+                        # Store exactly the separator counted toward the line width.
+                        timing["word"] = separator + word
                         line_len += len(timing["word"])
                     else:
                         # new line
-                        timing["word"] = timing["word"].strip()
+                        timing["word"] = word
                         if (
                             len(subtitle) > 0
                             and max_line_count is not None
@@ -297,11 +300,10 @@ class SubtitlesWriter(ResultWriter):
                             # line break
                             line_count += 1
                             timing["word"] = "\n" + timing["word"]
-                        line_len = len(timing["word"].strip())
+                        line_len = len(word)
                     subtitle.append(timing)
                     times.append((segment["start"], segment["end"], segment.get("speaker")))
-                    if "start" in timing:
-                        last = timing["start"]
+                    last_end = max(last_end, timing.get("end", timing.get("start", last_end)))
             if len(subtitle) > 0:
                 yield subtitle, times
 
@@ -319,10 +321,7 @@ class SubtitlesWriter(ResultWriter):
                 else:
                     subtitle_start = self.format_timestamp(times[0][0])
                     subtitle_end = self.format_timestamp(times[0][1])
-                if result["language"] in LANGUAGES_WITHOUT_SPACES:
-                    subtitle_text = "".join([word["word"] for word in subtitle])
-                else:
-                    subtitle_text = " ".join([word["word"] for word in subtitle])
+                subtitle_text = "".join(word["word"] for word in subtitle)
                 has_timing = any(["start" in word for word in subtitle])
 
                 # add [$SPEAKER_ID]: to each subtitle if speaker is available
@@ -340,7 +339,7 @@ class SubtitlesWriter(ResultWriter):
                             if last != start:
                                 yield last, start, prefix + subtitle_text
 
-                            yield start, end, prefix + " ".join(
+                            yield start, end, prefix + "".join(
                                 [
                                     re.sub(r"^(\s*)(.*)$", r"\1<u>\2</u>", word)
                                     if j == i
