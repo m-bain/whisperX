@@ -95,6 +95,12 @@ To install directly from the GitHub repository:
 uvx git+https://github.com/m-bain/whisperX.git
 ```
 
+**Linux ARM64**
+
+On Linux ARM64, the development version skips `pyannote.audio` and falls back to Silero for voice activity detection. For transcription without speaker diarization, use the GitHub installation above and omit `--diarize`.
+
+If your project also depends on `pyannote.audio` directly, that dependency can still pull in TorchCodec. For example, `pyannote.audio==4.0.4` can resolve to `torchcodec==0.7.0`, which has no Linux ARM64 wheel. If you need speaker diarization, check that your PyTorch and TorchCodec versions are compatible and have wheels for your platform.
+
 #### Option B: Developer Installation
 
 If you want to modify the code or contribute to the project:
