@@ -99,13 +99,14 @@ def transcribe_task(args: dict, parser: argparse.ArgumentParser):
 
     asr_options = {
         "beam_size": args.pop("beam_size"),
+        "best_of": args.pop("best_of", 5),
         "patience": args.pop("patience"),
         "length_penalty": args.pop("length_penalty"),
         "temperatures": temperature,
         "compression_ratio_threshold": args.pop("compression_ratio_threshold"),
         "log_prob_threshold": args.pop("logprob_threshold"),
         "no_speech_threshold": args.pop("no_speech_threshold"),
-        "condition_on_previous_text": False,
+        "condition_on_previous_text": args.pop("condition_on_previous_text", False),
         "initial_prompt": args.pop("initial_prompt"),
         "hotwords": args.pop("hotwords"),
         "suppress_tokens": [int(x) for x in args.pop("suppress_tokens").split(",")],
