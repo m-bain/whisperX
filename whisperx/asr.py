@@ -149,12 +149,14 @@ class FasterWhisperPipeline(Pipeline):
         framework="pt",
         language: Optional[str] = None,
         suppress_numerals: bool = False,
+        task: Optional[str] = None,
         **kwargs,
     ):
         self.model = model
         self.tokenizer = tokenizer
         self.options = options
         self.preset_language = language
+        self.preset_task = task or "transcribe"
         self.suppress_numerals = suppress_numerals
         self._batch_size = kwargs.pop("batch_size", None)
         self._num_workers = 1
@@ -319,7 +321,7 @@ class FasterWhisperPipeline(Pipeline):
         )
         if self.tokenizer is None:
             language = language or self.detect_language(audio)
-            task = task or "transcribe"
+            task = task or self.preset_task
             self.tokenizer = Tokenizer(
                 self.model.hf_tokenizer,
                 self.model.model.is_multilingual,
@@ -616,6 +618,7 @@ def load_model(
         options=default_asr_options,
         tokenizer=tokenizer,
         language=language,
+        task=task,
         suppress_numerals=suppress_numerals,
         vad_params=default_vad_options,
     )
