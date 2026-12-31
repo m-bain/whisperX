@@ -110,6 +110,7 @@ DEFAULT_ALIGN_MODELS_HF = {
 
 
 def load_align_model(language_code: str, device: str, model_name: Optional[str] = None, model_dir=None, model_cache_only: bool = False):
+    use_swahili_default = language_code == "sw" and model_name is None
     if model_name is None:
         # use default model
         if language_code in DEFAULT_ALIGN_MODELS_TORCH:
@@ -146,6 +147,8 @@ def load_align_model(language_code: str, device: str, model_name: Optional[str] 
         align_dictionary = {char.lower(): code for char,code in processor.tokenizer.get_vocab().items()}
 
     align_metadata = {"language": language_code, "dictionary": align_dictionary, "type": pipeline_type}
+    if use_swahili_default and pipeline_type == "huggingface":
+        align_metadata["normalize"] = processor.feature_extractor.do_normalize
 
     return align_model, align_metadata
 
@@ -286,6 +289,11 @@ def align(
 
         # TODO: Probably can get some speedup gain with batched inference here
         waveform_segment = audio[:, f1:f2]
+        if align_model_metadata.get("normalize", False):
+            # Match Wav2Vec2FeatureExtractor's mean, variance and epsilon before padding.
+            waveform_segment = torch.nn.functional.layer_norm(
+                waveform_segment, waveform_segment.shape[-1:], eps=1e-7
+            )
         # Handle the minimum input length for wav2vec2 models
         if waveform_segment.shape[-1] < 400:
             lengths = torch.as_tensor([waveform_segment.shape[-1]]).to(device)

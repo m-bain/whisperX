@@ -10,16 +10,7 @@ If your language has no default, use `--align_model` to try a language-specific 
 
     whisperx --model large --language sw path/to/swahili.wav
 
-WhisperX uses [a wav2vec2 model fine-tuned on Swahili](https://huggingface.co/eddiegulay/wav2vec2-large-xlsr-mvc-swahili) for word-level timestamps. If timestamps drift on a quiet recording, try normalizing the audio before alignment. In the [Python example](README.md#python-usage-), replace step 2 with the following code.
-
-```python
-from transformers import Wav2Vec2FeatureExtractor
-
-model_a, metadata = whisperx.load_align_model(language_code="sw", device=device)
-extractor = Wav2Vec2FeatureExtractor.from_pretrained(model_a.name_or_path)
-normalized = extractor(audio, sampling_rate=16000, return_tensors="np").input_values[0]
-result = whisperx.align(result["segments"], model_a, metadata, normalized, device)
-```
+WhisperX uses [a wav2vec2 model fine-tuned on Swahili](https://huggingface.co/eddiegulay/wav2vec2-large-xlsr-mvc-swahili) for word-level timestamps. It normalizes each audio segment before passing it to the default model. This helps keep timestamps consistent on quiet recordings. If you specify `--align_model`, WhisperX keeps the existing preprocessing for your chosen model.
 
 ### French
     whisperx --model large --language fr examples/sample_fr_01.wav
