@@ -59,6 +59,12 @@ def load_audio(file: str, sr: int = SAMPLE_RATE) -> np.ndarray:
             "-",
         ]
         out = subprocess.run(cmd, capture_output=True, check=True).stdout
+    except FileNotFoundError as e:
+        raise FileNotFoundError(
+            e.errno,
+            "FFmpeg executable not found. Install FFmpeg and ensure it is on PATH.",
+            e.filename,
+        ) from e
     except subprocess.CalledProcessError as e:
         raise RuntimeError(f"Failed to load audio: {e.stderr.decode()}") from e
 

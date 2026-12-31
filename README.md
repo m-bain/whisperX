@@ -71,6 +71,16 @@ To use WhisperX with GPU acceleration, install the CUDA toolkit 12.8 before Whis
 
 ### 1. Simple Installation (Recommended)
 
+WhisperX requires the external [FFmpeg](https://ffmpeg.org/download.html) command-line tool to load audio files. It is not installed by `pip install whisperx` or `uvx whisperx`.
+
+On Windows, you can install it with WinGet:
+
+```powershell
+winget install --id Gyan.FFmpeg --exact
+```
+
+Make sure FFmpeg is on your PATH (open a new terminal after installation if needed) and verify it with `ffmpeg -version`. This requirement applies to both CPU and GPU use.
+
 The easiest way to install WhisperX is through PyPi:
 
 ```bash
@@ -107,7 +117,7 @@ uv sync --all-extras --dev
 
 > **Note**: The development version may contain experimental features and bugs. Use the stable PyPI release for production environments.
 
-You may also need to install ffmpeg, rust etc. Follow openAI instructions here https://github.com/openai/whisper#setup.
+FFmpeg is required as described in the simple installation section above. You may also need Rust; see the [Whisper setup instructions](https://github.com/openai/whisper#setup).
 
 ### Accelerated Forced Alignment (Optional)
 
