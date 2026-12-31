@@ -32,6 +32,7 @@ def _safe_njit(**kwargs):
     return decorator
 
 from whisperx.audio import SAMPLE_RATE, load_audio
+from whisperx.ciada_aligner import align_segment, ciada_installed, load_ciada
 from whisperx.utils import interpolate_nans, PUNKT_LANGUAGES
 from whisperx.schema import (
     AlignedTranscriptionResult,
@@ -115,10 +116,12 @@ def load_align_model(language_code: str, device: str, model_name: Optional[str] 
             model_name = DEFAULT_ALIGN_MODELS_TORCH[language_code]
         elif language_code in DEFAULT_ALIGN_MODELS_HF:
             model_name = DEFAULT_ALIGN_MODELS_HF[language_code]
+        elif ciada_installed():
+            return load_ciada(language_code)
         else:
             logger.error(f"No default alignment model for language: {language_code}. "
                          f"Please find a wav2vec2.0 model finetuned on this language at https://huggingface.co/models, "
-                         f"then pass the model name via --align_model [MODEL_NAME]")
+                         f"then pass the model name via --align_model [MODEL_NAME], or run: pip install ciada")
             raise ValueError(f"No default align-model for language: {language_code}")
 
     if torchaudio is not None and model_name in torchaudio.pipelines.__all__:
@@ -190,6 +193,17 @@ def align(
                 "Check your network connection, or install it manually with: python -m nltk.downloader punkt_tab"
             ) from e
         sentence_splitter = nltk_load(f'tokenizers/punkt_tab/{punkt_lang}.pickle')
+
+    if model_type == "ciada":
+        transcript, segments = list(transcript), []
+        for sdx, segment in enumerate(transcript):
+            percent = (sdx + 1) / len(transcript) * 100
+            if print_progress:
+                print(f"Progress: {50 + percent / 2 if combined_progress else percent:.2f}%...")
+            segments += align_segment(model, segment, audio[0].numpy(), model_lang, sentence_splitter)
+            if progress_callback is not None:
+                progress_callback(percent)
+        return {"segments": segments, "word_segments": [w for s in segments for w in s["words"]]}
 
     # 1. Preprocess to keep only characters in dictionary
     total_segments = len(transcript)
