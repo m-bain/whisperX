@@ -164,6 +164,8 @@ Just pass in the `--language` code, and use the whisper `--model large`.
 
 Currently default models provided for `{en, fr, de, es, it}` via torchaudio pipelines and many other languages via Hugging Face. Please find the list of currently supported languages under `DEFAULT_ALIGN_MODELS_HF` on [alignment.py](https://github.com/m-bain/whisperX/blob/main/whisperx/alignment.py). If the detected language is not in this list, you need to find a phoneme-based ASR model from [huggingface model hub](https://huggingface.co/models) and test it on your data.
 
+Languages without a default model are aligned with [Ciada](https://github.com/moglearn/ciada) if it is installed: `pip install ciada`, or `pip install "ciada[th,yue,any]"` to include Thai, Cantonese and scripts such as Sinhala or Tibetan. Lao, Khmer and Burmese are timed by phrase.
+
 #### E.g. German
 
     whisperx --model large-v2 --language de path/to/audio.wav
