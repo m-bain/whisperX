@@ -2,6 +2,7 @@
 Forced Alignment with Whisper
 C. Max Bain
 """
+import re
 from dataclasses import dataclass
 from typing import Iterable, Optional, Union, List
 
@@ -48,6 +49,68 @@ from whisperx.log_utils import get_logger
 logger = get_logger(__name__)
 
 LANGUAGES_WITHOUT_SPACES = ["ja", "zh"]
+
+# Languages written in Arabic/Persian/Urdu script whose terminal punctuation
+# (؟ U+061F, ۔ U+06D4) is not split by NLTK's English Punkt fallback.
+# Match ASCII space(s) (" +") to align with whisperX's space-only word splitter.
+_ARABIC_SCRIPT_SENTENCE_RE = re.compile(r"(?<=[؟۔]) +")
+_PERSIAN_CHAR_FALLBACK = {
+    "ي": "ی",
+    "ى": "ی",
+    "ئ": "ی",
+    "ك": "ک",
+    "ۀ": "ه",  # 1:1 acoustic fallback (drops /-ye/ ezafe glide when ۀ is absent)
+    "ة": "ه",
+    "أ": "ا",
+    "إ": "ا",
+    "ؤ": "و",
+}
+_ARABIC_SCRIPT_SILENT_CHARS = frozenset({
+    "\u200c",  # ZWNJ (Persian/Urdu نیم‌فاصله)
+    "\u200d",  # ZWJ
+    "\u200e",  # LRM
+    "\u200f",  # RLM
+    "\u0640",  # Arabic tatweel / kashida
+})
+
+
+def _normalize_align_char(char: str, model_lang: str, model_dictionary: dict) -> Optional[str]:
+    """Normalize script-equivalent characters when absent from the aligner vocab.
+
+    Returns ``None`` when a silent formatting character (such as ZWNJ U+200C or
+    tatweel U+0640) is not in the model dictionary for ``fa``/``ar``/``ur`` so
+    compound words (e.g. ``می‌روم``) do not inject spurious wildcard acoustic
+    tokens during CTC forced alignment.
+    """
+    if char in model_dictionary:
+        return char
+    if model_lang in ("fa", "ar", "ur") and char in _ARABIC_SCRIPT_SILENT_CHARS:
+        return None
+    if model_lang == "fa":
+        mapped = _PERSIAN_CHAR_FALLBACK.get(char)
+        if mapped and mapped in model_dictionary:
+            return mapped
+    return char
+
+
+def _split_arabic_script_sentence_spans(
+    text: str, spans: List[tuple], model_lang: str
+) -> List[tuple]:
+    """Sub-split NLTK sentence spans on Persian/Arabic/Urdu terminal punctuation."""
+    if model_lang not in ("fa", "ar", "ur"):
+        return spans
+    out = []
+    for start, end in spans:
+        piece = text[start:end]
+        sub_start = 0
+        for m in _ARABIC_SCRIPT_SENTENCE_RE.finditer(piece):
+            cut = m.start()
+            if cut > sub_start:
+                out.append((start + sub_start, start + cut))
+            sub_start = m.end()
+        if sub_start < len(piece):
+            out.append((start + sub_start, end))
+    return out
 
 DEFAULT_ALIGN_MODELS_TORCH = {
     "en": "WAV2VEC2_ASR_BASE_960H",
@@ -224,17 +287,23 @@ def align(
                 pass
             elif cdx > len(text) - num_trailing - 1:
                 pass
-            elif char_ in model_dictionary.keys():
-                clean_char.append(char_)
-                clean_cdx.append(cdx)
-            elif char_ not in (" ", "|"):
-                # unknown char (digit, symbol, foreign script) — use wildcard
-                clean_char.append(char_)
-                clean_cdx.append(cdx)
+            else:
+                char_ = _normalize_align_char(char_, model_lang, model_dictionary)
+                if char_ is None:
+                    continue
+                if char_ in model_dictionary.keys():
+                    clean_char.append(char_)
+                    clean_cdx.append(cdx)
+                elif char_ not in (" ", "|"):
+                    # unknown char (digit, symbol, foreign script) — use wildcard
+                    clean_char.append(char_)
+                    clean_cdx.append(cdx)
 
         clean_wdx = list(range(len(per_word)))
 
-        sentence_spans = list(sentence_splitter.span_tokenize(text))
+        sentence_spans = _split_arabic_script_sentence_spans(
+            text, list(sentence_splitter.span_tokenize(text)), model_lang
+        )
 
         segment_data[sdx] = {
             "clean_char": clean_char,
