@@ -228,8 +228,13 @@ class FasterWhisperPipeline(Pipeline):
                 if i < len(self.previous_batch_context_tokens):
                     tokens = outputs['tokens'][i]
                     self.last_segment_tokens_per_stream[i] = tokens
-                    self.previous_batch_context_tokens[i].extend(tokens)
-                    self.previous_batch_context_tokens[i] = self.previous_batch_context_tokens[i][-max_context_window:]
+                    if max_context_window:
+                        history = self.previous_batch_context_tokens[i]
+                        history.extend(tokens)
+                        self.previous_batch_context_tokens[i] = history[-max_context_window:]
+                    else:
+                        # A slice starting at -0 would keep the entire history.
+                        self.previous_batch_context_tokens[i] = []
                     self.stream_segment_indices[i] += 1
 
         return outputs
